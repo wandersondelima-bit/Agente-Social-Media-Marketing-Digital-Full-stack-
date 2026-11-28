@@ -1,7 +1,7 @@
 """Monta site/guias/<slug>/index.html a partir da página inicial (cabeçalho, rodapé, cores, ícones e cartões)
 e do conteúdo do guia em scripts/guias/<slug>-conteudo.html. O guia fica igual ao site sem copiar à mão.
 
-Uso: python3 scripts/guias/montar-guia.py pinheiros   (ou brooklin, itaim-bibi, vila-nova-conceicao)
+Uso: python3 scripts/guias/montar-guia.py pinheiros   (ou brooklin, itaim-bibi, vila-nova-conceicao, moema, vila-olimpia)
 """
 import pathlib, re, sys
 
@@ -48,6 +48,26 @@ GUIAS = {
         "description": "O preço do m² na Vila Nova Conceição, a conta da compra com ITBI e cartório para 70, 100 e 130 m², o aluguel e o que pedir antes da visita. Dados de 2026.",
         "og_title": "Quanto custa morar na Vila Nova Conceição: a conta completa da compra",
         "og_description": "R$ 21.600 por m², o mais caro do país (ranking QuintoAndar, mar/2026). ITBI e cartório somam cerca de 4% do preço. Guia completo com a conta por metragem.",
+    },
+    "moema": {
+        "bairro": "Moema",
+        "bairros": ["Moema", "Indianópolis", "Vila Nova Conceição", "Campo Belo"],
+        "isca": "quanto-custa-morar-em-moema",
+        "titulo": "Quanto custa morar em Moema",
+        "title": "Quanto custa morar em Moema · Guia de bairro · Marcelo Osawa Imóveis",
+        "description": "O preço do m² em Moema, a conta da compra com ITBI e cartório para 70, 100 e 130 m², o aluguel e o que pedir antes da visita. Dados de outubro de 2026.",
+        "og_title": "Quanto custa morar em Moema: a conta completa da compra",
+        "og_description": "R$ 16.568 por m² (FipeZAP, out/2026). ITBI e cartório somam cerca de 4% do preço. Guia completo com a conta por metragem.",
+    },
+    "vila-olimpia": {
+        "bairro": "Vila Olímpia",
+        "bairros": ["Vila Olímpia", "Itaim Bibi", "Vila Nova Conceição"],
+        "isca": "quanto-custa-morar-na-vila-olimpia",
+        "titulo": "Quanto custa morar na Vila Olímpia",
+        "title": "Quanto custa morar na Vila Olímpia · Guia de bairro · Marcelo Osawa Imóveis",
+        "description": "O preço do m² na Vila Olímpia, a conta da compra com ITBI e cartório para 70, 100 e 130 m², o aluguel e o que pedir antes da visita. Dados de 2026.",
+        "og_title": "Quanto custa morar na Vila Olímpia: a conta completa da compra",
+        "og_description": "R$ 17.373 por m², 5º do país (ranking QuintoAndar, mar/2026). ITBI e cartório somam cerca de 4% do preço. Guia completo com a conta por metragem.",
     },
 }
 g = GUIAS[SLUG]
