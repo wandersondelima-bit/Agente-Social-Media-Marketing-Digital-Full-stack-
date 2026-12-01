@@ -7,7 +7,12 @@ mb_internal_encoding('UTF-8');
 
 const STATUS = ['novo' => 'Novo', 'andamento' => 'Em andamento', 'concluido' => 'Concluído', 'perdido' => 'Perdido'];
 const MOTIVOS = ['Sem retorno', 'Comprou outro imóvel', 'Fora do orçamento', 'Desistiu', 'Outro'];
-const ORIGENS = ['WhatsApp Business', 'Direct do Instagram', 'Formulário do site', 'Isca do site', 'Outro'];   // as duas "do site" chegam sozinhas por receber.php
+// "Anúncio Meta (WhatsApp)": a conversa começou num anúncio pago (01/12/2026); "WhatsApp Business" ficou para quem chamou sem anúncio.
+// As duas "do site" chegam sozinhas por receber.php.
+const ORIGENS = ['Anúncio Meta (WhatsApp)', 'WhatsApp Business', 'Direct do Instagram', 'Formulário do site', 'Isca do site', 'Outro'];
+// Andamento do atendimento: marcações de um toque na ficha do lead (fase 2, 01/12/2026). Cada uma vira evento no histórico.
+const ANDAMENTO = ['visita_agendada' => 'Visita agendada', 'visita_feita' => 'Visita feita', 'proposta' => 'Proposta', 'proximo_contato' => 'Próximo contato'];
+const EVENTO_MAX = 400;           // detalhe de um evento do histórico (cabe uma observação inteira de 300)
 const OBS_MAX = 300;               // observações do lead (era 200; pedido de 19/11/2026)
 const PAPEIS = ['admin' => 'Admin', 'gerente' => 'Gerente', 'corretor' => 'Corretor'];   // gerente: vê tudo, não altera nada
 const SENHA_MIN = 6;              // tamanho mínimo da senha (decisão do administrador em 11/11/2026)
@@ -229,6 +234,11 @@ function data_br(?string $iso): string
     $t = strtotime($iso);
     return $t ? date('d/m/Y', $t) : '';
 }
+function dia_semana(?string $iso): string
+{
+    $t = $iso ? strtotime($iso) : false;
+    return $t ? ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][(int)date('w', $t)] : '';
+}
 /* Aceita 2026-11-10 ou 10/11/2026 (com ou sem hora) e devolve 2026-11-10. */
 function data_iso(string $s): ?string
 {
@@ -268,7 +278,7 @@ function evento(int $lead_id, string $acao, string $detalhe = ''): void
 {
     $u = usuario();
     q('INSERT INTO lead_eventos (lead_id, usuario_id, acao, detalhe, quando) VALUES (?,?,?,?,?)',
-        [$lead_id, $u ? (int)$u['id'] : null, $acao, mb_substr($detalhe, 0, 250), agora()]);
+        [$lead_id, $u ? (int)$u['id'] : null, $acao, mb_substr($detalhe, 0, EVENTO_MAX), agora()]);
 }
 /* ---------- Registros (aba Registros, só do admin) ---------- */
 function registrar_acesso(string $resultado, string $login, ?int $usuario_id = null): void

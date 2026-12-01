@@ -119,7 +119,7 @@ function tela_exportar(array $u): void
         . '<p class="contagem" aria-live="polite"><b class="num">' . $n . '</b> ' . ($n === 1 ? 'lead' : 'leads') . ' com estes filtros · ' . e($flt['texto']) . '</p>'
         . '<div class="acoes"><button class="btn btn-primary" type="submit" name="r" value="exportar_arquivo"' . ($n ? '' : ' disabled') . '>Baixar planilha</button>'
         . '<button class="btn btn-ghost" type="submit" name="r" value="exportar">Atualizar contagem</button></div></form>'
-        . '<p class="muted nota-lista">A planilha traz contato, imóvel, origem, campanha (UTM), status, motivo da perda, corretor, observações e há quantos dias o lead entrou. '
+        . '<p class="muted nota-lista">A planilha traz contato, imóvel, origem, campanha (UTM), status, motivo da perda, corretor, observações, o andamento (visita, proposta, próximo contato) e há quantos dias o lead entrou. '
         . ($u['papel'] === 'admin' ? 'Guarde o arquivo com cuidado: ele tem nome e telefone de clientes.' : 'Para proteger os clientes, o telefone sai com os dígitos do meio ocultos, também nas observações.') . '</p>'
         . '</div></main>';
     pagina('Exportar', $h);
@@ -140,7 +140,9 @@ function linhas_exportacao(array $flt, bool $tel_completo): array
             ['s', (string)($l['corretor'] ?? '') !== '' ? (string)$l['corretor'] : 'A distribuir'], ['s', (string)$l['nome']], ['s', $tel_completo ? telefone_fmt((string)$l['telefone']) : telefone_parcial((string)$l['telefone'])],
             ['s', (string)$l['imovel_codigo']], ['s', (string)$l['imovel_titulo']], ['s', (string)$l['imovel_url']], ['s', (string)$l['interesse']], ['s', (string)$l['origem']],
             ['s', (string)($utm['utm_source'] ?? '')], ['s', (string)($utm['utm_medium'] ?? '')], ['s', (string)($utm['utm_campaign'] ?? '')], ['s', (string)($utm['utm_content'] ?? '')],
-            ['s', $tel_completo ? (string)$l['observacoes'] : ocultar_telefones((string)$l['observacoes'])], ['d', substr((string)$l['atualizado_em'], 0, 10)], ['n', $dias],
+            ['s', $tel_completo ? (string)$l['observacoes'] : ocultar_telefones((string)$l['observacoes'])],
+            ['d', (string)$l['visita_data']], ['s', (string)$l['visita_hora']], ['d', (string)$l['visita_feita_em']], ['d', (string)$l['proposta_em']], ['d', (string)$l['proximo_contato']],
+            ['d', substr((string)$l['atualizado_em'], 0, 10)], ['n', $dias],
             ['d', $l['excluido_em'] ? substr((string)$l['excluido_em'], 0, 10) : ''],
         ];
     }
@@ -149,7 +151,7 @@ function linhas_exportacao(array $flt, bool $tel_completo): array
 
 const COLUNAS_EXPORT = [['Recebido em', 12], ['Mês de entrada', 18], ['Status', 14], ['Motivo da perda', 20], ['Corretor', 22], ['Nome', 28], ['WhatsApp', 17],
     ['Código do imóvel', 12], ['Imóvel', 40], ['Link do imóvel', 44], ['Interesse', 12], ['Origem', 20], ['utm_source', 14], ['utm_medium', 14], ['utm_campaign', 18],
-    ['utm_content', 18], ['Observações', 60], ['Última atualização', 14], ['Dias desde a entrada', 10], ['Excluído em', 12]];
+    ['utm_content', 18], ['Observações', 60], ['Visita agendada', 13], ['Hora da visita', 9], ['Visita feita', 12], ['Proposta', 12], ['Próximo contato', 13], ['Última atualização', 14], ['Dias desde a entrada', 10], ['Excluído em', 12]];
 
 /* O filtro em palavras, completo (inclusive o que ficou em "todos"), para o registro de exportações. */
 function filtro_em_texto(array $v): string

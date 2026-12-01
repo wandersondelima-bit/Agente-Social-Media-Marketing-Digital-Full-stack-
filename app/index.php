@@ -29,7 +29,7 @@ if ($post) {
     require __DIR__ . '/inc/acoes.php';
     $acoes = [
         'entrar' => false, 'sair' => false,                      // false: não exige login
-        'lead_status' => true, 'lead_motivo' => true, 'lead_obs' => true,
+        'lead_status' => true, 'lead_motivo' => true, 'lead_obs' => true, 'lead_andamento' => true,
         'lead_atribuir' => true, 'lead_salvar' => true, 'lead_excluir' => true, 'lead_restaurar' => true, 'lead_apagar' => true,
         'usuario_criar' => true, 'usuario_senha' => true, 'usuario_ativo' => true, 'usuario_excluir' => true,
         'importar' => true,
