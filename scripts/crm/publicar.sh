@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Publica o CRM de leads (app/) na Hostinger, com conferência antes e depois.
 #
-# As credenciais do envio valem algumas horas e vêm do conector da Hostinger (operação
-# hosting_files_generate-upload-url, usuário e domínio em .hostinger/site.json). Entram só por
+# As credenciais do envio valem algumas horas e vêm da operação hosting_files_generate-upload-url da Hostinger
+# (pela ferramenta que a sessão listar; usuário e domínio em .hostinger/site.json). Entram só por
 # variável de ambiente, nunca em arquivo:
 #   HOSTINGER_FILES_URL  o "url" devolvido (termina em /api/tus/public_html)
 #   HOSTINGER_AUTH_KEY   o "auth_key"
@@ -35,7 +35,7 @@ REGISTRO="$(git rev-parse --git-dir)/crm-publicado.txt"   # destino → hash do 
 
 credenciais(){
     if [ -z "${HOSTINGER_FILES_URL:-}" ] || [ -z "${HOSTINGER_AUTH_KEY:-}" ] || [ -z "${HOSTINGER_REST_KEY:-}" ]; then
-        echo "Faltam HOSTINGER_FILES_URL, HOSTINGER_AUTH_KEY e HOSTINGER_REST_KEY. Gere com o conector da Hostinger (hosting_files_generate-upload-url)."; exit 1
+        echo "Faltam HOSTINGER_FILES_URL, HOSTINGER_AUTH_KEY e HOSTINGER_REST_KEY. Gere com hosting_files_generate-upload-url (plugin ou conector da Hostinger)."; exit 1
     fi
     BASE=${HOSTINGER_FILES_URL%/api/tus/public_html}
 }
@@ -182,6 +182,11 @@ PHP
 cmd_pr(){
     local ramo=$1 msg=$2 corpo=$3; shift 3
     [ -n "$ramo" ] && [ -f "$msg" ] && [ -f "$corpo" ] || { echo "Uso: publicar.sh pr <ramo> <mensagem-do-commit.txt> <corpo-do-pr.md> [extras...]"; exit 1; }
+    # O comando cria crm-<ramo> sem trocar de branch; se ela já estiver ativa (aqui ou noutro worktree), o commit não
+    # entra nela e o PR sai vazio. Para antes de qualquer passo.
+    if git worktree list --porcelain | grep -qxF "branch refs/heads/crm-$ramo"; then
+        echo "Recusado: a branch crm-$ramo está ativa num worktree. Use outro nome de ramo (o comando cria crm-<ramo> sozinho) ou trabalhe numa branch sem o prefixo crm-."; exit 1
+    fi
     git fetch -q origin || exit 1
     local idx; idx="$(git rev-parse --git-dir)/index.publicar-crm"
     GIT_INDEX_FILE=$idx git read-tree origin/main
@@ -193,9 +198,12 @@ cmd_pr(){
     echo "== commit"; GIT_INDEX_FILE=$idx git diff --cached --stat origin/main | tail -1
     local tree commit url
     tree=$(GIT_INDEX_FILE=$idx git write-tree); rm -f "$idx"
-    commit=$(git commit-tree "$tree" -p origin/main -F "$msg")
-    git branch -f "crm-$ramo" "$commit" && git push -q -u origin "crm-$ramo" 2>&1 | grep -v '^remote: *$' || true
+    commit=$(git commit-tree "$tree" -p origin/main -F "$msg") || { echo "FALHOU: o commit não foi criado. Nada foi para o GitHub."; exit 1; }
+    git branch -f "crm-$ramo" "$commit" || { echo "FALHOU: não consegui apontar crm-$ramo para o commit novo. Nada foi para o GitHub."; exit 1; }
+    git push -q -u origin "crm-$ramo" 2>&1 | grep -v '^remote: *$'
+    [ "${PIPESTATUS[0]}" = 0 ] || { echo "FALHOU: o push de crm-$ramo foi recusado. PR não aberto."; exit 1; }
     url=$(gh pr create --base main --head "crm-$ramo" --title "$(head -1 "$msg")" --body-file "$corpo" 2>&1 | tail -1)
+    case "$url" in https://*/pull/*) ;; *) echo "FALHOU: o PR não foi aberto: $url"; exit 1 ;; esac
     echo "PR: $url"
     gh pr merge "$url" --merge >/dev/null 2>&1; echo "estado: $(gh pr view "$url" --json state -q .state)"
     # Main local: só avança se a branch ativa for a main e as cópias locais forem iguais às da main nova.

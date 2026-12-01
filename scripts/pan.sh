@@ -2,10 +2,13 @@
 # Pan digital do Reel: janela 9:16 desliza sobre a foto horizontal com easing cosseno + zoom suave 1,00 -> 1,07,
 # 6 s, 30 fps, 1080x1920, sem áudio. Substitui as cópias por imóvel (pan32.sh, pan43.sh, pan169.sh).
 #
-# uso: pan.sh FOTO X0 X1 SAIDA [--faixas DIR]
+# uso: pan.sh FOTO X0 X1 SAIDA [--faixas DIR] [--zoom Z] [--dur T]
 #   X0/X1 = borda esquerda da janela no início/fim, em px da BASE (foto escalada para 1920 de altura).
 #   A base L = round(1920*largura/altura) sai da própria foto: 3:2 -> 2880, 4:3 -> 2560, 16:9 -> 3413.
 #   Curso permitido 0..L-1080 (a janela tem 1080 px de largura na base).
+#   --zoom Z  zoom no fim do clipe (padrão 0.07 = 1,00 -> 1,07). --dur T  duração em segundos (padrão 6).
+#   Aproximação digital (corredor, closet, cômodo visto de frente): X0 = X1, --zoom 0.12 a 0.15, --dur 4.5.
+#   O ffmpeg roda com -nostdin: dentro de um laço "while read" ele não engole as linhas seguintes.
 #
 # Barreira (obs. 0036): só renderiza se já existir a faixa de faixas-pan.py que cobre esta foto e este curso
 # (c = (X+540)/L) em <pasta do imóvel>/_faixas, ou em --faixas DIR. Sem ela sai com código 2 e mostra o comando.
@@ -15,19 +18,24 @@ set -e
 [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
 
 AQUI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-uso() { echo "uso: pan.sh FOTO X0 X1 SAIDA [--faixas DIR]" >&2; exit 1; }
+uso() { echo "uso: pan.sh FOTO X0 X1 SAIDA [--faixas DIR] [--zoom Z] [--dur T]" >&2; exit 1; }
 
-POS=(); FAIXAS=""
+POS=(); FAIXAS=""; T=6; Z=0.07
 while [ $# -gt 0 ]; do
   case "$1" in
     --faixas) [ $# -ge 2 ] || uso; FAIXAS="$2"; shift 2 ;;
     --faixas=*) FAIXAS="${1#--faixas=}"; shift ;;
-    -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    --zoom) [ $# -ge 2 ] || uso; Z="$2"; shift 2 ;;
+    --dur) [ $# -ge 2 ] || uso; T="$2"; shift 2 ;;
+    -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) POS+=("$1"); shift ;;
   esac
 done
 [ ${#POS[@]} -eq 4 ] || uso
-FOTO="${POS[0]}"; X0="${POS[1]}"; X1="${POS[2]}"; OUT="${POS[3]}"; T=6; Z=0.07; E="(1-cos(PI*t/$T))/2"
+FOTO="${POS[0]}"; X0="${POS[1]}"; X1="${POS[2]}"; OUT="${POS[3]}"
+[[ "$Z" =~ ^0?\.[0-9]+$ ]] || { echo "--zoom deve ser um número entre 0 e 1 (ex.: 0.15): '$Z'" >&2; exit 1; }
+[[ "$T" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "--dur deve ser um número de segundos (ex.: 4.5): '$T'" >&2; exit 1; }
+E="(1-cos(PI*t/$T))/2"
 
 [ -f "$FOTO" ] || { echo "foto não encontrada: $FOTO" >&2; exit 1; }
 [[ "$X0" =~ ^-?[0-9]+$ && "$X1" =~ ^-?[0-9]+$ ]] || { echo "X0 e X1 devem ser inteiros (px da base): '$X0' '$X1'" >&2; exit 1; }
@@ -75,7 +83,7 @@ if [ -z "$ok" ]; then
 fi
 echo "base ${L}x1920 (foto ${W}x${H}), curso $X0 -> $X1 de 0..$MAX, faixa conferida: $FAIXAS/$ok"
 
-ffmpeg -loglevel error -y -loop 1 -framerate 30 -i "$FOTO" -t $T \
+ffmpeg -nostdin -loglevel error -y -loop 1 -framerate 30 -i "$FOTO" -t $T \
  -vf "scale=w='trunc($((2*L))*(1+$Z*$E)/2)*2':h='trunc(3840*(1+$Z*$E)/2)*2':eval=frame:flags=lanczos,crop=2160:3840:x='2*(1+$Z*$E)*(($X0)+(($X1)-($X0))*$E+540)-1080':y='(ih-3840)/2',scale=1080:1920:flags=lanczos,format=yuv420p" \
  -c:v libx264 -crf 16 -preset slow -r 30 -an "$OUT"
 echo "ok $OUT"
