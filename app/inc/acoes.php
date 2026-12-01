@@ -108,8 +108,9 @@ function acao_lead_obs(): void
 }
 
 /* ---------- Andamento do atendimento: marcações de um toque (corretor e admin) ----------
-   Visita feita e proposta valem para hoje; visita agendada pede a data (hora opcional); próximo contato aceita um
-   atalho em dias ou uma data. Desfazer limpa a marcação. Tudo fica no histórico, e a primeira marcação num lead
+   Visita feita e proposta valem para hoje com um toque e aceitam outro dia (ontem, anteontem ou uma data de até 60 dias
+   atrás) para o que o corretor esqueceu de marcar; visita agendada pede a data (hora opcional); próximo contato aceita
+   um atalho em dias ou uma data. Desfazer limpa a marcação. Tudo fica no histórico, e a primeira marcação num lead
    Novo o passa para Em andamento. */
 function acao_lead_andamento(): void
 {
@@ -142,9 +143,16 @@ function acao_lead_andamento(): void
         $det = data_br($d);
         $msg = 'Próximo contato: ' . dia_semana($d) . ' ' . $det;
     } else {
-        $set = [$colunas[$tipo][0] => $hoje];
-        $det = data_br($hoje);
-        $msg = ANDAMENTO[$tipo] . ' registrada hoje';
+        // Sem dias nem data: hoje (o toque único). "dias" vem dos atalhos Hoje/Ontem/Anteontem (0, -1, -2).
+        $dias = trim((string)($_POST['dias'] ?? ''));
+        $dt = trim((string)($_POST['data'] ?? ''));
+        if ($dias !== '') $d = preg_match('/^-?\d{1,2}$/', $dias) ? date('Y-m-d', strtotime((int)$dias . ' days')) : null;
+        else $d = $dt !== '' ? data_iso($dt) : $hoje;
+        if ($d === null) falha(422, 'Escolha a data.');
+        if ($d > $hoje || $d < date('Y-m-d', strtotime('-60 days'))) falha(422, ANDAMENTO[$tipo] . ': a data precisa ser de hoje até 60 dias atrás.');
+        $set = [$colunas[$tipo][0] => $d];
+        $det = data_br($d);
+        $msg = ANDAMENTO[$tipo] . ($d === $hoje ? ' registrada hoje' : ' registrada em ' . dia_semana($d) . ' ' . $det);
     }
     if (!$desfazer && $l['status'] === 'novo') $set['status'] = 'andamento';
     $set['atualizado_em'] = agora();
@@ -326,89 +334,6 @@ function acao_usuario_excluir(): void
     db()->commit();
     aviso('Usuário excluído.' . ($n ? " Os $n leads dele voltaram para A distribuir." : ''));
     redirecionar(url('usuarios'));
-}
-
-/* ---------- Importação da planilha (CSV exportado do Google Planilhas) ---------- */
-function chave_coluna(string $s): string
-{
-    $s = mb_strtolower(trim(preg_replace('/^\xEF\xBB\xBF/', '', $s) ?? $s));
-    return strtr($s, ['á' => 'a', 'ã' => 'a', 'â' => 'a', 'é' => 'e', 'ê' => 'e', 'í' => 'i', 'ó' => 'o', 'õ' => 'o', 'ô' => 'o', 'ú' => 'u', 'ç' => 'c']);
-}
-function origem_da_planilha(string $o, bool $tem_utm): string
-{
-    $k = chave_coluna($o);
-    if (str_contains($k, 'anuncio') || str_contains($k, 'meta ads') || str_contains($k, 'trafego') || $k === 'ads' || $k === 'meta') return 'Anúncio Meta (WhatsApp)';
-    if (str_contains($k, 'whats')) return 'WhatsApp Business';
-    if (str_contains($k, 'insta') || str_contains($k, 'direct') || $k === 'dm') return 'Direct do Instagram';
-    if ($tem_utm || str_contains($k, 'site') || str_contains($k, 'form') || str_contains($k, 'landing') || str_contains($k, 'acesso') || str_contains($k, 'reel')) return 'Formulário do site';
-    return 'Outro';
-}
-function acao_importar(): void
-{
-    exigir_admin();
-    $f = $_FILES['arquivo'] ?? null;
-    if (!$f || $f['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name']) || $f['size'] > 2 * 1024 * 1024) {
-        aviso('Envie o arquivo CSV da planilha (até 2 MB).', 'erro'); redirecionar(url('importar'));
-    }
-    $h = fopen($f['tmp_name'], 'r');
-    $cab = fgetcsv($h, 0, ',', '"', '');
-    $col = [];
-    foreach ((array)$cab as $i => $nome) $col[chave_coluna((string)$nome)] = $i;
-    foreach (['nome', 'whatsapp'] as $obrig) {
-        if (!isset($col[$obrig])) { fclose($h); aviso('O arquivo precisa das colunas Nome e WhatsApp na primeira linha.', 'erro'); redirecionar(url('importar')); }
-    }
-    $pega = fn(array $r, string $c): string => isset($col[$c]) ? trim((string)($r[$col[$c]] ?? '')) : '';
-    $status_por_nome = [];
-    foreach (STATUS as $k => $v) $status_por_nome[chave_coluna($v)] = $k;
-    $usuarios = [];
-    foreach (q('SELECT id, nome FROM usuarios')->fetchAll() as $u) $usuarios[chave_coluna($u['nome'])] = (int)$u['id'];
-    $site = imoveis_site();
-    $rel = ['importados' => 0, 'repetidos' => 0, 'ignorados' => [], 'cortados' => [], 'corretores' => []];
-    $linha = 1;
-    db()->beginTransaction();
-    while (($r = fgetcsv($h, 0, ',', '"', '')) !== false) {
-        $linha++;
-        $nome = mb_substr($pega($r, 'nome'), 0, 160);
-        if ($nome === '' && $pega($r, 'whatsapp') === '') continue;
-        $tel = telefone_limpo($pega($r, 'whatsapp'));
-        if ($nome === '' || $tel === null) { $rel['ignorados'][] = "linha $linha (" . ($nome !== '' ? $nome : 'sem nome') . ': telefone ausente ou inválido)'; continue; }
-        $entrada = data_iso($pega($r, 'recebido em')) ?? date('Y-m-d');
-        if (um('SELECT id FROM leads WHERE telefone = ? AND entrada = ? AND nome = ?', [$tel, $entrada, $nome])) { $rel['repetidos']++; continue; }
-        $cid = null;
-        $cor = $pega($r, 'corretor');
-        if ($cor !== '') {
-            $k = chave_coluna($cor);
-            if (!isset($usuarios[$k])) {
-                $base = trim(preg_replace('/[^a-z0-9]+/', '.', $k) ?? '', '.') ?: 'corretor';
-                $login = $base; $n = 1;
-                while (um('SELECT id FROM usuarios WHERE login = ?', [$login])) $login = $base . (++$n);
-                q("INSERT INTO usuarios (nome, login, senha_hash, papel, ativo, criado_em) VALUES (?,?,'','corretor',0,?)", [mb_substr($cor, 0, 120), mb_substr($login, 0, 60), agora()]);
-                $usuarios[$k] = (int)db()->lastInsertId();
-                $rel['corretores'][] = "$cor (login $login)";
-            }
-            $cid = $usuarios[$k];
-        }
-        $cod = so_digitos($pega($r, 'codigo do imovel'));
-        $imtxt = $pega($r, 'imovel');
-        if ($cod !== '' && isset($site[$cod])) $im = [$cod, $site[$cod]['titulo'], $site[$cod]['url']];
-        elseif (preg_match('~^https://marceloosawaimoveis\.com\.br/~', $imtxt)) $im = [$cod ?: null, $cod !== '' ? "Imóvel $cod" : 'Imóvel do site', mb_substr($imtxt, 0, 255)];
-        else $im = [$cod ?: null, $imtxt !== '' ? mb_substr($imtxt, 0, 255) : ($cod !== '' ? "Imóvel $cod" : null), null];
-        $utm = [];
-        foreach (['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'] as $c) { $v = $pega($r, $c); if ($v !== '') $utm[$c] = $v; }
-        $obs = $pega($r, 'observacoes');
-        if (mb_strlen($obs) > OBS_MAX) { $rel['cortados'][] = "$nome (linha $linha)"; $obs = mb_substr($obs, 0, OBS_MAX); }
-        $st = $status_por_nome[chave_coluna($pega($r, 'status'))] ?? 'novo';
-        q('INSERT INTO leads (entrada, nome, telefone, imovel_codigo, imovel_titulo, imovel_url, interesse, origem, utm, status, corretor_id, observacoes, criado_em, atualizado_em)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            [$entrada, $nome, $tel, $im[0], $im[1], $im[2], mb_substr($pega($r, 'interesse'), 0, 80) ?: null, origem_da_planilha($pega($r, 'origem'), (bool)$utm),
-             $utm ? mb_substr(json_encode($utm, JSON_UNESCAPED_UNICODE), 0, 500) : null, $st, $cid, $obs, agora(), agora()]);
-        evento((int)db()->lastInsertId(), 'importar');
-        $rel['importados']++;
-    }
-    db()->commit();
-    fclose($h);
-    $_SESSION['relatorio'] = $rel;
-    redirecionar(url('importar'));
 }
 
 /* A exportação fica em inc/exportar.php (aba Exportar). */

@@ -32,7 +32,6 @@ if ($post) {
         'lead_status' => true, 'lead_motivo' => true, 'lead_obs' => true, 'lead_andamento' => true,
         'lead_atribuir' => true, 'lead_salvar' => true, 'lead_excluir' => true, 'lead_restaurar' => true, 'lead_apagar' => true,
         'usuario_criar' => true, 'usuario_senha' => true, 'usuario_ativo' => true, 'usuario_excluir' => true,
-        'importar' => true,
     ];
     if (!isset($acoes[$rota])) falha(404, 'Página não encontrada.');
     if ($acoes[$rota]) {
@@ -57,9 +56,6 @@ switch ($rota) {
         break;
     case 'usuarios':
         tela_usuarios(exigir_admin());
-        break;
-    case 'importar':
-        tela_importar(exigir_admin());
         break;
     case 'painel':
         require __DIR__ . '/inc/painel.php';

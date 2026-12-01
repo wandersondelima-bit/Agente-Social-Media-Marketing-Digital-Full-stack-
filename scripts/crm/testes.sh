@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bateria de testes do CRM de leads (app/). Roda só contra o banco SQLite LOCAL de teste:
 # apaga app/inc/_dados/teste.sqlite, sobe um servidor PHP temporário na porta 8799 e confere
-# instalação, login, permissões dos três perfis, validações, exportação, importação e sessão.
+# instalação, login, permissões dos três perfis, validações, exportação, andamento e sessão.
 # Uso: bash scripts/crm/testes.sh        (sai com código 1 se algum teste falhar)
 cd "$(dirname "$0")/../.." || exit 1
 APP=app
@@ -102,6 +102,8 @@ ck "não muda lead de outro" "$(postj ana lead_status -d id=$L2 -d valor=perdido
 ck "não grava obs em lead sem dono" "$(postj ana lead_obs -d id=$L3 -d valor=oi)" 404
 ck "não atribui" "$(postj ana lead_atribuir -d id=$L1 -d valor=$BRU)" 403
 ck "não edita dados" "$(post ana lead_salvar -d id=$L1 -d nome=Hack -d telefone=11900000009)" 403
+ck "não cadastra lead novo" "$(post ana lead_salvar --data-urlencode 'nome=Lead Do Corretor' -d telefone=11900000066 --data-urlencode 'origem=WhatsApp Business')" 403
+ck "não abre o formulário de lead" "$(get ana r=lead_form)" 403
 ck "não exclui" "$(post ana lead_excluir -d id=$L1)" 403
 ck "não abre Usuários" "$(get ana r=usuarios)" 403
 ck "não abre Exportar" "$(get ana r=exportar)" 403
@@ -135,10 +137,12 @@ has "cabeçalho indica Gerente" '· Gerente'; has "menu tem Exportar" 'r=exporta
 has "vê o motivo da perda" 'Sem retorno'; has "vê as observações em texto" 'obs-lida'
 ck "gerente não abre Registros" "$(get ger r=registros)" 403
 for a in lead_status lead_motivo lead_obs lead_atribuir; do ck "gerente não executa $a" "$(postj ger $a -d id=$L1 -d valor=novo)" 403; done
-for a in lead_salvar lead_excluir lead_restaurar lead_apagar usuario_criar usuario_senha usuario_ativo usuario_excluir importar; do ck "gerente não executa $a" "$(post ger $a -d id=$L1 -d nome=X -d login=xyz -d senha=$PG -d telefone=11911111111)" 403; done
+for a in lead_salvar lead_excluir lead_restaurar lead_apagar usuario_criar usuario_senha usuario_ativo usuario_excluir; do ck "gerente não executa $a" "$(post ger $a -d id=$L1 -d nome=X -d login=xyz -d senha=$PG -d telefone=11911111111)" 403; done
 ck "status continua o da corretora" "$(sql "SELECT status FROM leads WHERE id=$L1")" perdido
 ck "gerente não abre Usuários" "$(get ger r=usuarios)" 403
-ck "gerente não abre Importar" "$(get ger r=importar)" 403
+get adm r=leads >/dev/null; hasnt "menu do admin não tem mais Importar" 'r=importar'
+ck "a tela Importar não existe mais" "$(get adm r=importar)" 404
+ck "o envio de planilha não existe mais" "$(post adm importar)" 404
 ck "gerente não abre o formulário de lead" "$(get ger r=lead_form)" 403
 ck "gerente abre Exportar" "$(get ger r=exportar)" 200
 ck "gerente abre o Painel" "$(get ger r=painel)" 200; has "Painel do gerente mostra os números" 'Entraram'; hasnt "Painel do gerente não tem ação de gravação" 'data-acao='
@@ -230,13 +234,6 @@ ck "admin não desativa a si mesmo" "$(post adm usuario_ativo -d id=1)" 303; ck 
 post adm usuario_excluir -d id=$BRU >/dev/null
 ck "lead do corretor excluído volta para A distribuir" "$(sql "SELECT IFNULL(corretor_id,'nulo') FROM leads WHERE id=$L2")" nulo
 
-echo "== importação"
-printf 'Recebido em,Status,Corretor,Nome,WhatsApp,Código do imóvel,Imóvel,Origem,Observações\n08/09/2026,Novo,Carla Teste,Importado Um,11 90000-0011,2741071,,Instagram DM,\n09/09/2026,Em andamento,Carla Teste,Importado Dois,11 90000-0012,,Vila Nova Conceição,Instagram DM,"Lead quente"\n' > "$J/imp.csv"
-curl -s -o /dev/null -b "$J/adm" -c "$J/adm" -X POST "$B/?r=importar" -F "csrf=$(tok adm)" -F "arquivo=@$J/imp.csv;type=text/csv"
-get adm r=importar >/dev/null; has "importou 2" '<b>2</b> leads importados'
-curl -s -o /dev/null -b "$J/adm" -c "$J/adm" -X POST "$B/?r=importar" -F "csrf=$(tok adm)" -F "arquivo=@$J/imp.csv;type=text/csv"
-get adm r=importar >/dev/null; has "reimportar não duplica" '<b>0</b> leads importados'
-
 echo "== entrada de leads do site (receber.php)"
 SITE=https://marceloosawaimoveis.com.br
 rcv(){ curl -s -o "$J/out" -w '%{http_code}' -X POST "$B/receber.php" -H 'Content-Type: text/plain;charset=utf-8' "$@"; }
@@ -289,7 +286,10 @@ has "Painel mostra o material da isca" 'Material: Guia Vila Olímpia'; has "Pain
 has "Painel mostra o imóvel pelo código" 'Cód. 3143315'; has "Painel tem a tabela por corretor" 'Por corretor'
 hasnt "HTML do imóvel é neutralizado no Painel" '<img src=x'; hasnt "HTML do nome não aparece no Painel" '<script>alert(1)'
 hasnt "Painel não usa estilo em linha (bloqueado pela segurança)" 'style="'
+# Um lead antigo (antes vinha da planilha importada) para o período passar de 2 meses; sai logo depois.
+sql "INSERT INTO leads (entrada, nome, telefone, origem, status, criado_em, atualizado_em) VALUES ('$(date -v-100d +%F)', 'Lead Antigo', '11900000055', 'Outro', 'novo', datetime('now'), datetime('now'))"
 get adm "r=painel&p=tudo" >/dev/null; has "Todo o período agrupa por mês" 'Leads por mês'
+sql "DELETE FROM leads WHERE nome='Lead Antigo'"
 get adm "r=painel&p=7d" >/dev/null; has "7 dias mostra o número de cada dia" 'class="eixo cheio num"'
 ck "período inventado cai nos 30 dias" "$(get adm 'r=painel&p=xyz')" 200; has "e marca Últimos 30 dias" 'aria-current="true">Últimos 30 dias'
 get adm "r=painel&p=mes_passado" >/dev/null; has "mês sem leads mostra o aviso" 'Nenhum lead entrou neste período'
@@ -304,7 +304,6 @@ has "histórico: pedido repetido pelo site" 'Pediu de novo pelo site'
 has "histórico: mudança de status" 'Status: Novo → Em andamento'
 has "histórico: quem mudou" '· Ana Teste</span>'
 has "histórico: motivo da perda" 'Motivo da perda: Sem retorno'
-has "histórico: lead importado" 'Importado da planilha'
 has "histórico: cadastro manual" 'Cadastrado no CRM'
 get ger "r=leads&f=todos" >/dev/null; has "gerente também vê o histórico" 'Status: Novo → Em andamento'
 LH=$(sql "SELECT id FROM leads WHERE nome='Lead Site Teste' ORDER BY id LIMIT 1")
@@ -322,10 +321,12 @@ post adm lead_salvar --data-urlencode 'nome=Lead Andamento' -d telefone=11900000
 LA=$(sql "SELECT id FROM leads WHERE nome='Lead Andamento'")
 ck "origem Anúncio Meta gravada" "$(sql "SELECT origem FROM leads WHERE id=$LA")" 'Anúncio Meta (WhatsApp)'
 get adm "r=exportar" >/dev/null; has "Exportar filtra por Anúncio Meta" '>Anúncio Meta (WhatsApp)</option>'
-ck "planilha importada com 'Anúncio' vira Anúncio Meta" "$(php -r 'require "app/inc/bootstrap.php"; require "app/inc/acoes.php"; echo origem_da_planilha("Anúncio", false), "|", origem_da_planilha("WhatsApp", false);')" 'Anúncio Meta (WhatsApp)|WhatsApp Business'
 get ana "r=leads" >/dev/null
 has "ficha tem o bloco Andamento" 'Andamento do atendimento'; has "visita feita é um toque" 'data-marca="visita_feita"'; has "visita agendada abre a data" 'data-abre="visita_agendada"'
 has "próximo contato tem atalho de 3 dias" 'data-dias="3"'
+has "visita feita vazia oferece outro dia" 'data-abre="visita_feita">Foi outro dia'; has "proposta vazia oferece outro dia" 'data-abre="proposta">Foi outro dia'
+has "outro dia tem o atalho Ontem" 'data-marca="visita_feita" data-dias="-1">Ontem'
+has "calendário de visita feita não passa de hoje" "max=\"$(date +%F)\" value=\"\""
 DV=$(date -v+3d +%F)
 ck "agenda a visita com data e hora" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_agendada -d data=$DV -d hora=10:30)" 200
 has "resposta traz o bloco redesenhado" 'data-desfaz=\\"visita_agendada'
@@ -340,7 +341,23 @@ ck "hora inválida é recusada" "$(postj ana lead_andamento -d id=$LA -d tipo=vi
 ck "marcação inventada é recusada" "$(postj ana lead_andamento -d id=$LA -d tipo=venda)" 422
 ck "visita feita com um toque" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita)" 200
 ck "visita feita fica com a data de hoje" "$(sql "SELECT visita_feita_em FROM leads WHERE id=$LA")" "$(date +%F)"
+has "visita feita marcada oferece Trocar data" 'data-abre=\\"visita_feita\\">Trocar data'
+ck "visita feita trocada para ontem pelo atalho" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita -d dias=-1)" 200
+has "aviso diz o dia escolhido" 'Visita feita registrada em'
+ck "visita feita fica com a data de ontem" "$(sql "SELECT visita_feita_em FROM leads WHERE id=$LA")" "$(date -v-1d +%F)"
+ck "histórico guarda a data trocada" "$(sql "SELECT count(*) FROM lead_eventos WHERE lead_id=$LA AND acao='visita_feita' AND detalhe='$(date -v-1d +%d/%m/%Y)'")" 1
+ck "visita feita numa data escolhida" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita -d data=$(date -v-10d +%F))" 200
+ck "data escolhida gravada" "$(sql "SELECT visita_feita_em FROM leads WHERE id=$LA")" "$(date -v-10d +%F)"
+ck "visita feita amanhã é recusada" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita -d data=$(date -v+1d +%F))" 422
+ck "visita feita há mais de 60 dias é recusada" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita -d data=$(date -v-61d +%F))" 422
+ck "atalho para o futuro é recusado" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita -d dias=1)" 422
+ck "atalho inválido é recusado" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita -d dias=abc)" 422
+ck "atalho Hoje volta para hoje" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita -d dias=0)" 200
+ck "visita feita de novo com a data de hoje" "$(sql "SELECT visita_feita_em FROM leads WHERE id=$LA")" "$(date +%F)"
 ck "proposta com um toque" "$(postj ana lead_andamento -d id=$LA -d tipo=proposta)" 200
+ck "proposta de anteontem pelo atalho" "$(postj ana lead_andamento -d id=$LA -d tipo=proposta -d dias=-2)" 200
+ck "proposta fica com a data de anteontem" "$(sql "SELECT proposta_em FROM leads WHERE id=$LA")" "$(date -v-2d +%F)"
+ck "gerente não troca a data" "$(postj ger lead_andamento -d id=$LA -d tipo=proposta -d dias=-1)" 403
 ck "próximo contato pelo atalho de 3 dias" "$(postj ana lead_andamento -d id=$LA -d tipo=proximo_contato -d dias=3)" 200
 ck "próximo contato gravado" "$(sql "SELECT proximo_contato FROM leads WHERE id=$LA")" "$DV"
 ck "próximo contato no passado é recusado" "$(postj ana lead_andamento -d id=$LA -d tipo=proximo_contato -d data=2020-01-01)" 422
