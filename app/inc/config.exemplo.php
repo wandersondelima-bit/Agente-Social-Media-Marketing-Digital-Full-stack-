@@ -10,5 +10,7 @@ return [
     'install_key' => 'TROQUE-POR-UMA-CHAVE-LONGA-E-ALEATORIA',
     // Pasta onde está o index.html do site (lista de imóveis). Em produção, a pasta acima de /app.
     // 'site_dir' => '/caminho/para/public_html',
+    // Números para o relatório mensal (relatorio.php): o SHA-256 da chave, nunca a chave. Sem isto, relatorio.php responde 404.
+    // 'relatorio_hash' => '64 caracteres hexadecimais',
     'debug' => false,
 ];

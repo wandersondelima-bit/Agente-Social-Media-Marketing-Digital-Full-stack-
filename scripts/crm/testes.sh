@@ -338,6 +338,34 @@ PY
 )" "Leads True"
 grep -qi "content-security-policy" "$J/h" && ok "política de segurança de conteúdo" || nok "sem CSP"
 
+echo "== números para o relatório mensal (relatorio.php)"
+HOJE=$(date +%F)
+rel(){ curl -s -o "$J/out" -w '%{http_code}' "$@"; }
+jq_py(){ python3 -c "import json,sys; d=json.load(open('$J/out')); print($1)"; }
+sql "DELETE FROM tentativas_login WHERE login='relatorio'"
+ck "sem chave é recusado" "$(rel "$B/relatorio.php?de=$HOJE&ate=$HOJE")" 403
+ck "chave errada é recusada" "$(rel -H 'X-Chave: errada' "$B/relatorio.php?de=$HOJE&ate=$HOJE")" 403
+ck "chave na URL não vale" "$(rel "$B/relatorio.php?de=$HOJE&ate=$HOJE&chave=chave-relatorio-teste")" 403
+ck "POST é recusado" "$(rel -X POST -H 'X-Chave: chave-relatorio-teste' "$B/relatorio.php")" 405
+LID=$(sql "SELECT id FROM leads WHERE telefone='11987650001' ORDER BY id LIMIT 1")
+sql "UPDATE leads SET observacoes='visita marcada sábado, ligar no 11 98765-4321' WHERE id=$LID"
+ck "chave certa responde" "$(rel -H 'X-Chave: chave-relatorio-teste' "$B/relatorio.php?de=$HOJE&ate=$HOJE&lista=1")" 200
+ck "total bate com o banco" "$(jq_py "d['leads']['total']")" "$(sql "SELECT count(*) FROM leads WHERE excluido_em IS NULL AND entrada='$HOJE'")"
+ck "origem do site contada" "$(jq_py "d['leads']['por_origem'].get('Formulário do site')")" "$(sql "SELECT count(*) FROM leads WHERE excluido_em IS NULL AND entrada='$HOJE' AND origem='Formulário do site'")"
+ck "um item por lead na lista" "$(jq_py "len(d['lista'])")" "$(jq_py "d['leads']['total']")"
+ck "soma dos corretores = total" "$(jq_py "sum(c['leads'] for c in d['corretores'])")" "$(jq_py "d['leads']['total']")"
+hasnt "nenhum nome de cliente sai" 'Lead Site Teste'
+hasnt "nenhum telefone de cliente sai" '987650001'
+hasnt "telefone escrito na observação é ocultado" '98765-4321'
+has "a observação em si sai" 'visita marcada'
+ck "telefone vira código de 16 caracteres" "$(jq_py "all(len(x['tel'])==16 for x in d['lista'])")" True
+rel -H 'X-Chave: chave-relatorio-teste' "$B/relatorio.php?de=$HOJE&ate=$HOJE" >/dev/null
+ck "sem lista=1 não sai a lista" "$(jq_py "'lista' in d")" False
+ck "período invertido é recusado" "$(rel -H 'X-Chave: chave-relatorio-teste' "$B/relatorio.php?de=$HOJE&ate=2020-01-01")" 400
+for i in 1 2 3 4 5 6 7 8; do rel -H "X-Chave: errada$i" "$B/relatorio.php" >/dev/null; done
+ck "depois de 10 chaves erradas o IP é bloqueado" "$(rel -H 'X-Chave: chave-relatorio-teste' "$B/relatorio.php")" 429
+sql "DELETE FROM tentativas_login WHERE login='relatorio'"
+
 echo "== migração de um banco sem as tabelas de registro"
 sql "DROP TABLE log_acessos; DROP TABLE log_exportacoes"
 MIG='require "app/inc/bootstrap.php"; require "app/inc/schema.php"; echo implode("; ", migrar()) ?: "nada a fazer";'
