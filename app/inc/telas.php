@@ -39,7 +39,7 @@ function topo(array $u, string $atual): string
 {
     $menu = '';
     if (ve_tudo($u)) {
-        $itens = $u['papel'] === 'admin' ? ['leads' => 'Leads', 'painel' => 'Painel', 'usuarios' => 'Usuários', 'importar' => 'Importar', 'exportar' => 'Exportar', 'registros' => 'Registros'] : ['leads' => 'Leads', 'painel' => 'Painel', 'exportar' => 'Exportar'];
+        $itens = $u['papel'] === 'admin' ? ['leads' => 'Leads', 'painel' => 'Painel', 'usuarios' => 'Usuários', 'exportar' => 'Exportar', 'registros' => 'Registros'] : ['leads' => 'Leads', 'painel' => 'Painel', 'exportar' => 'Exportar'];
         $menu = '<nav class="menu" aria-label="Seções"><div class="wrap">';
         foreach ($itens as $r => $t) $menu .= '<a href="' . e(url($r)) . '"' . ($r === $atual ? ' aria-current="page"' : '') . '>' . $t . '</a>';
         $menu .= '</div></nav>';
@@ -203,11 +203,17 @@ function bloco_andamento(array $l, bool $leitura): string
     $atraso = ['proximo_contato' => !empty($l['proximo_contato']) && $l['proximo_contato'] < $hoje && in_array($l['status'], ['novo', 'andamento'], true)];
     $vazio = ['visita_agendada' => 'Escolher data', 'visita_feita' => 'Marcar hoje', 'proposta' => 'Marcar hoje', 'proximo_contato' => 'Escolher data'];
     $abre = ['visita_agendada' => true, 'proximo_contato' => true];
+    $passado = ['visita_feita' => 'Quando foi a visita?', 'proposta' => 'Quando foi a proposta?'];   // um toque = hoje; outro dia pelo formulário
     $itens = '';
     foreach (ANDAMENTO as $k => $rot) {
         $on = $val[$k] !== '';
         if ($leitura) {
             $itens .= '<div class="and-it' . ($on ? ' on' : '') . '"><span class="and-r">' . e($rot) . '</span><span class="and-v num">' . ($on ? e($val[$k]) : '<span class="muted">Não marcado</span>') . '</span></div>';
+            continue;
+        }
+        if (!$on && isset($passado[$k])) {
+            $itens .= '<div class="and-it duplo"><button type="button" class="and-hoje" data-marca="' . $k . '"><span class="and-r">' . e($rot) . '</span><span class="and-v">' . $vazio[$k] . '</span></button>'
+                . '<span class="and-x"><button type="button" data-abre="' . $k . '">Foi outro dia</button></span></div>';
             continue;
         }
         if (!$on) {
@@ -216,7 +222,7 @@ function bloco_andamento(array $l, bool $leitura): string
             continue;
         }
         $itens .= '<div class="and-it on' . (!empty($atraso[$k]) ? ' atraso' : '') . '"><span class="and-r">' . e($rot) . '</span><span class="and-v num">' . e($val[$k]) . (!empty($atraso[$k]) ? ' · atrasado' : '') . '</span>'
-            . '<span class="and-x">' . (isset($abre[$k]) ? '<button type="button" data-abre="' . $k . '">Trocar</button>' : '')
+            . '<span class="and-x"><button type="button" data-abre="' . $k . '">Trocar data</button>'
             . '<button type="button" data-desfaz="' . $k . '">' . ($k === 'proximo_contato' ? 'Limpar' : 'Desfazer') . '</button></span></div>';
     }
     $h = '<div class="and" data-and><span class="rotulo">Andamento do atendimento</span><div class="and-g' . ($leitura ? ' leitura' : '') . '">' . $itens . '</div>';
@@ -227,6 +233,15 @@ function bloco_andamento(array $l, bool $leitura): string
         . '<div><label for="vd-' . $id . '">Data da visita</label><input class="campo" type="date" id="vd-' . $id . '" data-data min="' . $min . '" max="' . $max . '" value="' . e($vd) . '"></div>'
         . '<div><label for="vh-' . $id . '">Hora <span class="muted">(opcional)</span></label><input class="campo" type="time" id="vh-' . $id . '" data-hora step="900" value="' . e($hora) . '"></div></div>'
         . '<div class="acoes"><button type="button" class="btn btn-primary btn-small" data-marca="visita_agendada">Salvar visita</button><button type="button" class="btn btn-ghost btn-small" data-fecha>Cancelar</button></div></div>';
+    foreach ($passado as $k => $pergunta) {
+        $col = $k === 'visita_feita' ? 'visita_feita_em' : 'proposta_em';
+        $h .= '<div class="and-form" data-form="' . $k . '" hidden><span class="and-tit">' . $pergunta . '</span><div class="and-atalhos">'
+            . '<button type="button" class="chip" data-marca="' . $k . '" data-dias="0">Hoje</button>'
+            . '<button type="button" class="chip" data-marca="' . $k . '" data-dias="-1">Ontem</button>'
+            . '<button type="button" class="chip" data-marca="' . $k . '" data-dias="-2">Anteontem</button></div>'
+            . '<div class="and-campos"><div><label for="' . $k . '-' . $id . '">Ou escolha a data</label><input class="campo" type="date" id="' . $k . '-' . $id . '" data-data min="' . $min . '" max="' . $hoje . '" value="' . e((string)($l[$col] ?? '')) . '"></div></div>'
+            . '<div class="acoes"><button type="button" class="btn btn-primary btn-small" data-marca="' . $k . '">Salvar data</button><button type="button" class="btn btn-ghost btn-small" data-fecha>Cancelar</button></div></div>';
+    }
     $h .= '<div class="and-form" data-form="proximo_contato" hidden><div class="and-atalhos">'
         . '<button type="button" class="chip" data-marca="proximo_contato" data-dias="1">Amanhã</button>'
         . '<button type="button" class="chip" data-marca="proximo_contato" data-dias="3">Em 3 dias</button>'
@@ -367,7 +382,7 @@ function tela_leads(array $u): void
         . '<ul class="lista"><li class="cab" aria-hidden="true"><span>Entrada</span><span>Nome</span><span>Status</span></li>';
     if (!$leads) {
         if ($f === 'retornos') $vazio = 'Nenhum retorno para hoje. Marque o próximo contato na ficha de cada lead para ele aparecer aqui no dia.';
-        elseif ($f === 'abertos' && !$fc) $vazio = $cont['todos'] ? 'Nenhum lead em aberto. Os concluídos e perdidos estão nos filtros acima.' : ($adm ? 'Ainda não há leads. Use Novo lead ou Importar para começar.' : 'Você ainda não tem leads atribuídos.');
+        elseif ($f === 'abertos' && !$fc) $vazio = $cont['todos'] ? 'Nenhum lead em aberto. Os concluídos e perdidos estão nos filtros acima.' : ($adm ? 'Ainda não há leads. Os do site entram sozinhos; use Novo lead para cadastrar um à mão.' : 'Você ainda não tem leads atribuídos.');
         else $vazio = 'Nenhum lead neste filtro.';
         $h .= '<li class="vazio">' . $vazio . '</li>';
     }
@@ -443,24 +458,4 @@ function tela_usuarios(array $eu): void
     }
     $h .= '</ul><p class="muted nota-lista">Desativar impede o acesso e mantém os leads com a pessoa. Excluir devolve os leads dela para A distribuir. O gerente vê todos os leads e não altera nada.</p></div></main>';
     pagina('Usuários', $h);
-}
-
-function tela_importar(array $u): void
-{
-    $rel = $_SESSION['relatorio'] ?? null;
-    unset($_SESSION['relatorio']);
-    $h = topo($u, 'importar') . '<main><div class="wrap"><div class="head"><div><h1>Importar planilha</h1><p class="muted">Traz os leads da planilha do Google para o sistema, com o corretor e o status que estão nela.</p></div></div>';
-    if ($rel) {
-        $h .= '<div class="form"><h2>Resultado da importação</h2><p class="nota-rel"><b>' . (int)$rel['importados'] . '</b> leads importados' . ($rel['repetidos'] ? ' · ' . (int)$rel['repetidos'] . ' já existiam e foram pulados' : '') . '.</p>';
-        foreach (['corretores' => 'Corretores criados sem senha (defina a senha e reative em Usuários):', 'cortados' => 'Observações cortadas em ' . OBS_MAX . ' caracteres:', 'ignorados' => 'Linhas não importadas:'] as $k => $t) {
-            if ($rel[$k]) { $h .= '<p class="nota-rel">' . $t . '</p><ul class="rel">'; foreach ($rel[$k] as $x) $h .= '<li>' . e($x) . '</li>'; $h .= '</ul>'; }
-        }
-        $h .= '<div class="acoes"><a class="btn btn-primary" href="' . e(url('leads')) . '">Ver os leads</a></div></div>';
-    }
-    $h .= '<form class="form" method="post" action="' . e(url('importar')) . '" enctype="multipart/form-data">' . campo_csrf()
-        . '<ol class="passos"><li>Na planilha, abra a aba <b>Leads</b>.</li><li>Use <b>Arquivo → Fazer download → Valores separados por vírgula (.csv)</b>.</li><li>Escolha o arquivo baixado aqui e toque em Importar.</li></ol>'
-        . '<div><label for="arq">Arquivo CSV</label><input class="campo" id="arq" name="arquivo" type="file" accept=".csv,text/csv" required></div>'
-        . '<p class="nota">Importar duas vezes o mesmo arquivo não duplica: o lead com o mesmo nome, telefone e data é pulado.</p>'
-        . '<div class="acoes"><button class="btn btn-primary" type="submit">Importar</button></div></form></div></main>';
-    pagina('Importar', $h);
 }

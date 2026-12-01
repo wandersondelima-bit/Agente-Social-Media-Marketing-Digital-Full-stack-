@@ -89,7 +89,8 @@
     if (ab) {
       var and = ab.closest('[data-and]');
       Array.prototype.forEach.call(and.querySelectorAll('.and-form'), function (f) { f.hidden = f.dataset.form !== ab.dataset.abre; });
-      var campo = and.querySelector('.and-form:not([hidden]) [data-data]');
+      var aberto = and.querySelector('.and-form:not([hidden])');
+      var campo = aberto && !aberto.querySelector('.and-atalhos') ? aberto.querySelector('[data-data]') : null;   // com atalhos, o calendário não abre sozinho
       if (campo) campo.focus();
       return;
     }

@@ -194,11 +194,7 @@ details.senha > summary{list-style:none}
 details.senha > summary::-webkit-details-marker{display:none}
 details.senha > form{display:grid;gap:8px;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:var(--r-s);background:var(--soft);min-width:240px}
 details.senha label{font-size:.84rem;font-weight:500}
-.passos{margin:0;padding-left:20px;display:grid;gap:4px;font-size:.94rem}
-.rel{margin:0;padding-left:20px;font-size:.9rem;color:var(--muted)}
-.nota-rel{margin:0;font-size:.94rem}
 .toast.erro{border-color:var(--s-perd);background:var(--s-perd-bg);color:var(--s-perd-fg)}
-input[type=file].campo{padding:9px 10px}
 
 /* ===== Correções vistas no teste em celular ===== */
 [hidden]{display:none !important}
@@ -393,3 +389,8 @@ button.and-it:hover{border-color:var(--gold-deep)}
 .and-campos label{display:block;font-size:.8rem;font-weight:500;margin-bottom:4px}
 .and-atalhos{display:flex;flex-wrap:wrap;gap:6px}
 button.chip{font:inherit;font-size:.86rem;color:var(--ink)}
+.and-it.duplo{cursor:default}
+.and-it.duplo:has(.and-hoje:hover){border-color:var(--gold-deep)}
+.and-hoje{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.and-hoje:disabled{opacity:.55;cursor:progress}
+.and-tit{font-size:.86rem;font-weight:500}
