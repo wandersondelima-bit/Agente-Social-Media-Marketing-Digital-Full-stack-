@@ -12,7 +12,7 @@ Só biblioteca padrão + ffmpeg/ffprobe (Homebrew) + o script de IPTU do reposit
 
 Detalhes e fluxo por lote: scripts/landing/README.md
 """
-import argparse, html, json, math, os, re, shutil, struct, subprocess, sys, time, unicodedata, urllib.request, zlib
+import argparse, html, json, math, os, re, shutil, struct, subprocess, sys, time, unicodedata, urllib.parse, urllib.request, zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
@@ -207,15 +207,93 @@ def extrair_ficha(alvo):
     }
 
 
+TIPOS_RUA = {"rua", "r", "avenida", "av", "alameda", "al", "travessa", "tv", "praca", "pca", "largo", "estrada", "viela"}
+TITULOS_RUA = {"dr": "doutor", "pres": "presidente", "prof": "professor", "eng": "engenheiro", "gen": "general", "cel": "coronel",
+               "des": "desembargador", "min": "ministro", "sen": "senador", "dep": "deputado", "brig": "brigadeiro",
+               "mal": "marechal", "alm": "almirante", "cap": "capitao", "sta": "santa", "sto": "santo"}
+
+
+def chave_rua(s):
+    """'Av. Dr. Cardoso de Melo' -> 'doutor cardoso melo': sem acento, sem tipo de logradouro, títulos por extenso, sem de/da/do."""
+    p = re.findall(r"[a-z0-9]+", sem_acento(s or "").lower())
+    if p and p[0] in TIPOS_RUA:
+        p = p[1:]
+    return " ".join(TITULOS_RUA.get(x, x) for x in p if x not in {"de", "da", "do", "das", "dos", "e"})
+
+
+def mesma_rua(a, b):
+    """Mesmo logradouro, comparado por inteiro: 'Bernardino de Campos' não casa com 'Bernardino de Campos Filho'."""
+    ka, kb = chave_rua(a), chave_rua(b)
+    return bool(ka) and ka == kb
+
+
+def casa_numero(complemento, numero):
+    """O número cai na faixa do campo complemento do ViaCEP? ('até 799/800', 'de 801/802 ao fim', 'de 1 a 299 - lado ímpar')."""
+    s = sem_acento(complemento or "").lower()
+    if ("lado impar" in s and numero % 2 == 0) or ("lado par" in s and numero % 2 == 1):
+        return False
+    s = s.split(" - ")[0].strip()
+    m = re.match(r"ate\s+(\d+)(?:/(\d+))?", s)
+    if m:
+        return numero <= max(int(g) for g in m.groups() if g)
+    m = re.match(r"de\s+(\d+)(?:/(\d+))?\s+ao\s+fim", s)
+    if m:
+        return numero >= min(int(g) for g in m.groups() if g)
+    m = re.match(r"de\s+(\d+)(?:/(\d+))?\s+a\s+(\d+)(?:/(\d+))?", s)
+    if m:
+        g = m.groups()
+        return min(int(x) for x in g[:2] if x) <= numero <= max(int(x) for x in g[2:] if x)
+    return not re.search(r"\d", s)   # sem faixa: vale a rua inteira (ou só o lado)
+
+
+def cep_pela_rua(f):
+    """Passo 0 da skill: busca pela rua e casa o número com o complemento. Um CEP só, ou None."""
+    q = " ".join(re.findall(r"[A-Za-z0-9]+", sem_acento(f.get("rua") or "")))
+    q = re.sub(r"^(rua|r|avenida|av|alameda|al|travessa|tv|praca|pca)\s+", "", q, flags=re.I)
+    if len(q) < 3:
+        return None
+    try:
+        lista = json.loads(get("https://viacep.com.br/ws/SP/Sao%20Paulo/" + urllib.parse.quote(q) + "/json/"))
+    except Exception:
+        return None
+    if not isinstance(lista, list):
+        return None
+    lista = [e for e in lista if mesma_rua(e.get("logradouro"), f.get("rua"))]
+    num = int(re.sub(r"\D", "", str(f.get("numero") or "")) or 0)
+    if num:
+        lista = [e for e in lista if casa_numero(e.get("complemento"), num)]
+    return lista[0] if len({e.get("cep") for e in lista}) == 1 else None
+
+
 def bairro_postal(f):
+    """Bairro dos Correios. O CEP do anúncio só vale se for da rua da ficha (no 3143315 era da Alameda Santos):
+    senão, busca pela rua e casa o número. Corrige f["cep"] (usado no IPTU) e guarda cep_anuncio e cep_origem."""
+    f["cep_anuncio"] = f.get("cep")
     cep = re.sub(r"\D", "", f.get("cep") or "")
+    d = {}
     if len(cep) == 8:
         try:
             d = json.loads(get(f"https://viacep.com.br/ws/{cep}/json/"))
-            if d.get("bairro"):
-                return d["bairro"], d.get("logradouro")
         except Exception:
-            pass
+            d = {}
+    num = int(re.sub(r"\D", "", str(f.get("numero") or "")) or 0)
+    if d.get("bairro") and mesma_rua(d.get("logradouro"), f.get("rua")) and (not num or casa_numero(d.get("complemento"), num)):
+        f["cep_origem"] = "anuncio"
+        return d["bairro"], d.get("logradouro")
+    achado = cep_pela_rua(f)
+    if not d.get("logradouro"):
+        de_quem = "não resolveu no ViaCEP"
+    elif mesma_rua(d.get("logradouro"), f.get("rua")):
+        de_quem = f"é de outro trecho da rua ({d.get('complemento')})"
+    else:
+        de_quem = f"é de {d['logradouro']}"
+    if achado:
+        print(f"ATENÇÃO: CEP do anúncio ({f.get('cep')}) {de_quem}; usado {achado['cep']} ({achado.get('bairro')}), achado pela rua e pelo número.")
+        f["cep"], f["cep_origem"] = achado["cep"], "rua"
+        return achado.get("bairro") or None, achado.get("logradouro")
+    print(f"ATENÇÃO: CEP do anúncio ({f.get('cep')}) {de_quem}, não de {f.get('rua')}, e a busca pela rua não achou um CEP só "
+          f"para o número {f.get('numero') or '(sem número)'}: bairro postal em branco, faça o Passo 0 da skill à mão.")
+    f["cep_origem"] = "nao-conferido"
     return None, None
 
 
@@ -345,9 +423,9 @@ def rascunho(f, bairro, iptu):
 def cmd_prep(a):
     f = extrair_ficha(a.alvo)
     d = pasta_trab(f["codigo"]); os.makedirs(d, exist_ok=True)
-    bairro, log = bairro_postal(f)
     if a.numero:
         f["numero"] = str(a.numero)   # o anúncio costuma vir sem o número da rua; o intake sempre o traz
+    bairro, log = bairro_postal(f)    # depois do número: a busca pela rua casa o número com a faixa do CEP
     iptu = consulta_iptu(f, a.apto)
     if not f["numero"]:
         print("AVISO: o anúncio não traz o número da rua; passe --numero N (e --apto N) para o IPTU achar a unidade.")
@@ -362,7 +440,8 @@ def cmd_prep(a):
         print(f"imovel.json já existe (não sobrescrito; use --refazer): {rj}")
     else:
         json.dump(rascunho(f, bairro, iptu), open(rj, "w"), ensure_ascii=False, indent=1)
-    print(f"\nImóvel {f['codigo']} · {f['rua']}, {f['numero']} · {bairro or f['bairro_qa']} (QuintoAndar: {f['bairro_qa']}) · CEP {f['cep']}")
+    print(f"\nImóvel {f['codigo']} · {f['rua']}, {f['numero']} · {bairro or f['bairro_qa']} (QuintoAndar: {f['bairro_qa']}) · CEP {f['cep']}"
+          + (f" (anúncio: {f['cep_anuncio']})" if f.get("cep_anuncio") != f["cep"] else ""))
     print(f"R$ {brl(f['preco'])} · cond. R$ {f['condominio']} · IPTU 10x R$ {f['iptu_10x']} · {f['area']} m² · {f['quartos']} qt/{f['suites']} suítes/{f['vagas']} vagas")
     print(f"IPTU: {iptu.get('status')} {iptu.get('mensagem') or ''}")
     print(f"{len(f['fotos'])} fotos ({sum(1 for x in f['fotos'] if x['origem']=='apto')} do apto) — folhas de contato:")
