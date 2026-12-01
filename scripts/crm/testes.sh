@@ -80,12 +80,12 @@ ANA=$(sql "SELECT id FROM usuarios WHERE login='ana'"); BRU=$(sql "SELECT id FRO
 
 echo "== leads"
 post adm lead_salvar --data-urlencode 'nome=Lead Da Ana' -d telefone=11900000001 -d imovel_ref=2741071 --data-urlencode 'origem=WhatsApp Business' -d corretor_id=$ANA >/dev/null
-post adm lead_salvar --data-urlencode 'nome=Lead Do Bruno' --data-urlencode 'telefone=(11) 90000-0002' --data-urlencode 'imovel_ref=Vila Nova Conceição' -d corretor_id=$BRU >/dev/null
-post adm lead_salvar --data-urlencode 'nome=Lead Sem Dono' -d telefone=5511900000003 --data-urlencode 'imovel_ref=https://marceloosawaimoveis.com.br/2741071/jardim-das-acacias/?utm_source=ig' >/dev/null
+post adm lead_salvar --data-urlencode 'nome=Lead Do Bruno' --data-urlencode 'telefone=(11) 90000-0002' --data-urlencode 'imovel_ref=Vila Nova Conceição' --data-urlencode 'origem=Direct do Instagram' -d corretor_id=$BRU >/dev/null
+post adm lead_salvar --data-urlencode 'nome=Lead Sem Dono' -d telefone=5511900000003 --data-urlencode 'imovel_ref=https://marceloosawaimoveis.com.br/2741071/jardim-das-acacias/?utm_source=ig' -d origem=Outro >/dev/null
 post adm lead_salvar -d nome=Ruim -d telefone=123 >/dev/null
-post adm lead_salvar --data-urlencode 'nome=Codigo Errado' -d telefone=11900000005 -d imovel_ref=9999999 >/dev/null
+post adm lead_salvar --data-urlencode 'nome=Codigo Errado' -d telefone=11900000005 -d imovel_ref=9999999 -d origem=Outro >/dev/null
 get adm "r=lead_form" >/dev/null; has "código inexistente é recusado" 'Não achei o código 9999999'
-post adm lead_salvar --data-urlencode 'nome=Repetido' -d telefone=11900000001 >/dev/null
+post adm lead_salvar --data-urlencode 'nome=Repetido' -d telefone=11900000001 -d origem=Outro >/dev/null
 get adm "r=lead_form" >/dev/null; has "telefone repetido pede confirmação" 'Já existe um lead com esse WhatsApp'
 ck "só os 3 leads válidos entraram" "$(sql 'SELECT count(*) FROM leads')" 3
 ck "código do site vira link" "$(sql "SELECT imovel_url FROM leads WHERE nome='Lead Da Ana'")" 'https://marceloosawaimoveis.com.br/2741071/jardim-das-acacias/'
@@ -154,8 +154,8 @@ get ger "r=leads" >/dev/null; hasnt "lista do gerente não fala em só leitura" 
 get ger "r=exportar" >/dev/null; has "Exportar avisa o gerente do telefone parcial" 'dígitos do meio ocultos'; hasnt "Exportar do gerente não promete telefone completo" 'ele tem nome e telefone'
 
 echo "== exportação (admin)"
-post adm lead_salvar --data-urlencode 'nome=<script>alert(1)</script>' -d telefone=11900000004 --data-urlencode 'imovel_ref="><img src=x onerror=1>' >/dev/null
-post adm lead_salvar --data-urlencode 'nome==HYPERLINK("x")' -d telefone=11900000006 >/dev/null
+post adm lead_salvar --data-urlencode 'nome=<script>alert(1)</script>' -d telefone=11900000004 --data-urlencode 'imovel_ref="><img src=x onerror=1>' -d origem=Outro >/dev/null
+post adm lead_salvar --data-urlencode 'nome==HYPERLINK("x")' -d telefone=11900000006 -d origem=Outro >/dev/null
 get adm "r=leads&f=todos" >/dev/null; hasnt "HTML no nome é neutralizado" '<script>alert(1)'; hasnt "HTML no imóvel é neutralizado" '<img src=x'
 get adm "r=exportar" >/dev/null; has "resumo mensal aparece" 'Resumo pela data de entrada'; has "contagem inicial de 5 leads" '<b class="num">5</b>'
 ck "xlsx de tudo" "$(baixar adm 'r=exportar_arquivo')" 200
@@ -312,6 +312,62 @@ for i in $(seq 1 20); do sql "INSERT INTO lead_eventos (lead_id, acao, detalhe, 
 get adm "r=leads&f=todos" >/dev/null; has "histórico longo resume os mais antigos" 'E mais [0-9]* registros anteriores'
 hasnt "detalhe do histórico é neutralizado" '<b>x</b>'
 
+echo "== andamento do atendimento (fase 2) e origem Anúncio Meta"
+post adm usuario_ativo -d id=$ANA >/dev/null; post ana entrar -d login=ana -d senha=$PC >/dev/null
+post adm lead_salvar --data-urlencode 'nome=Sem Origem' -d telefone=11900000077 -d corretor_id=$ANA >/dev/null
+ck "lead novo sem origem é recusado" "$(sql "SELECT count(*) FROM leads WHERE nome='Sem Origem'")" 0
+get adm "r=lead_form" >/dev/null; has "formulário pede a origem" 'Escolha a origem do lead'
+get adm "r=lead_form" >/dev/null; has "origem começa sem escolha" '<option value="">Escolha a origem</option>'; has "formulário explica o Anúncio Meta" 'a conversa começou num anúncio pago'
+post adm lead_salvar --data-urlencode 'nome=Lead Andamento' -d telefone=11900000088 --data-urlencode 'origem=Anúncio Meta (WhatsApp)' -d corretor_id=$ANA >/dev/null
+LA=$(sql "SELECT id FROM leads WHERE nome='Lead Andamento'")
+ck "origem Anúncio Meta gravada" "$(sql "SELECT origem FROM leads WHERE id=$LA")" 'Anúncio Meta (WhatsApp)'
+get adm "r=exportar" >/dev/null; has "Exportar filtra por Anúncio Meta" '>Anúncio Meta (WhatsApp)</option>'
+ck "planilha importada com 'Anúncio' vira Anúncio Meta" "$(php -r 'require "app/inc/bootstrap.php"; require "app/inc/acoes.php"; echo origem_da_planilha("Anúncio", false), "|", origem_da_planilha("WhatsApp", false);')" 'Anúncio Meta (WhatsApp)|WhatsApp Business'
+get ana "r=leads" >/dev/null
+has "ficha tem o bloco Andamento" 'Andamento do atendimento'; has "visita feita é um toque" 'data-marca="visita_feita"'; has "visita agendada abre a data" 'data-abre="visita_agendada"'
+has "próximo contato tem atalho de 3 dias" 'data-dias="3"'
+DV=$(date -v+3d +%F)
+ck "agenda a visita com data e hora" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_agendada -d data=$DV -d hora=10:30)" 200
+has "resposta traz o bloco redesenhado" 'data-desfaz=\\"visita_agendada'
+has "resposta traz a etiqueta da lista" 'tag vis'
+ck "visita gravada" "$(sql "SELECT visita_data||' '||visita_hora FROM leads WHERE id=$LA")" "$DV 10:30"
+ck "primeira marcação passa Novo para Em andamento" "$(sql "SELECT status FROM leads WHERE id=$LA")" andamento
+ck "histórico: visita agendada, com quem marcou" "$(sql "SELECT count(*) FROM lead_eventos WHERE lead_id=$LA AND acao='visita_agendada' AND usuario_id=$ANA")" 1
+ck "histórico: status mudou sozinho" "$(sql "SELECT count(*) FROM lead_eventos WHERE lead_id=$LA AND acao='status' AND detalhe='Novo → Em andamento'")" 1
+ck "data impossível é recusada" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_agendada -d data=2026-02-30)" 422
+ck "visita a mais de 1 ano é recusada" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_agendada -d data=$(date -v+400d +%F))" 422
+ck "hora inválida é recusada" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_agendada -d data=$DV -d hora=25:00)" 422
+ck "marcação inventada é recusada" "$(postj ana lead_andamento -d id=$LA -d tipo=venda)" 422
+ck "visita feita com um toque" "$(postj ana lead_andamento -d id=$LA -d tipo=visita_feita)" 200
+ck "visita feita fica com a data de hoje" "$(sql "SELECT visita_feita_em FROM leads WHERE id=$LA")" "$(date +%F)"
+ck "proposta com um toque" "$(postj ana lead_andamento -d id=$LA -d tipo=proposta)" 200
+ck "próximo contato pelo atalho de 3 dias" "$(postj ana lead_andamento -d id=$LA -d tipo=proximo_contato -d dias=3)" 200
+ck "próximo contato gravado" "$(sql "SELECT proximo_contato FROM leads WHERE id=$LA")" "$DV"
+ck "próximo contato no passado é recusado" "$(postj ana lead_andamento -d id=$LA -d tipo=proximo_contato -d data=2020-01-01)" 422
+ck "desfaz a proposta" "$(postj ana lead_andamento -d id=$LA -d tipo=proposta -d desfazer=1)" 200
+ck "proposta desfeita fica vazia" "$(sql "SELECT IFNULL(proposta_em,'vazio') FROM leads WHERE id=$LA")" vazio
+ck "histórico: desfeito" "$(sql "SELECT count(*) FROM lead_eventos WHERE lead_id=$LA AND acao='desfazer' AND detalhe='Proposta'")" 1
+ck "corretora não marca lead de outro" "$(postj ana lead_andamento -d id=$L2 -d tipo=visita_feita)" 404
+ck "gerente não marca andamento" "$(postj ger lead_andamento -d id=$LA -d tipo=visita_feita)" 403
+ck "sem login, marcação devolve 401" "$(postj sem lead_andamento -d id=$LA -d tipo=visita_feita)" 401
+get ana "r=leads" >/dev/null
+has "lista mostra a visita marcada" 'class="tag vis">Visita'; has "lista mostra o próximo retorno" 'class="tag ret">Retornar'
+has "ficha mostra a visita feita marcada" 'and-it on'; has "ficha oferece Desfazer" 'data-desfaz="visita_feita"'
+get ger "r=leads&f=todos" >/dev/null; has "gerente vê o andamento só para leitura" 'and-g leitura'; hasnt "gerente não tem botão de marcação" 'data-marca='
+sql "UPDATE leads SET proximo_contato='$(date -v-1d +%F)' WHERE id=$LA"
+get ana "r=leads&f=retornos" >/dev/null; has "filtro Retornar hoje traz o atrasado" 'Lead Andamento'; has "etiqueta avisa o atraso" 'Retorno atrasado'
+get ana "r=leads" >/dev/null; has "chip conta os retornos" 'data-n="retornos">1<'
+get adm "r=painel" >/dev/null; has "Painel mostra os retornos de hoje" 'Retornar hoje</span><b class="num">1<'
+has "Painel tem o funil do período" 'Funil dos leads do período'; has "tabela por corretor conta visitas" '<th>Visitas feitas</th>'
+ck "observação nova" "$(postj ana lead_obs -d id=$LA --data-urlencode 'valor=Quer ver sábado; ligar no 11 97777-6666')" 200
+ck "histórico guarda o texto da observação" "$(sql "SELECT detalhe FROM lead_eventos WHERE lead_id=$LA AND acao='observacoes' ORDER BY id DESC LIMIT 1")" 'Quer ver sábado; ligar no 11 97777-6666'
+postj ana lead_obs -d id=$LA --data-urlencode 'valor=Quer ver sábado; ligar no 11 97777-6666' >/dev/null
+ck "observação igual não gera outro registro" "$(sql "SELECT count(*) FROM lead_eventos WHERE lead_id=$LA AND acao='observacoes'")" 1
+get ger "r=leads&f=todos" >/dev/null; has "gerente lê a observação no histórico" 'Observações: Quer ver sábado'; hasnt "histórico do gerente esconde o telefone" '97777-6666'
+ck "csv com o andamento" "$(baixar adm 'r=exportar_arquivo&fmt=csv')" 200
+head -c 600 "$J/arq" | grep -q 'Próximo contato' && ok "csv tem a coluna Próximo contato" || nok "csv sem a coluna Próximo contato"
+grep -q "Lead Andamento.*$(date -v+3d +%d/%m/%Y)" "$J/arq" && ok "csv traz a data da visita" || nok "csv sem a data da visita"
+
 echo "== sessão de 24 horas e bloqueio por tentativas"
 SID=$(awk '$6=="crm_sessao"{print $7}' "$J/adm"); F=$APP/inc/_dados/sess/sess_$SID
 perl -pi -e "s/visto\|i:\d+;/visto|i:$(( $(date +%s) - 23*3600 ));/" "$F"; ck "23 h sem uso continua logado" "$(get adm r=leads)" 200
@@ -354,6 +410,10 @@ ck "total bate com o banco" "$(jq_py "d['leads']['total']")" "$(sql "SELECT coun
 ck "origem do site contada" "$(jq_py "d['leads']['por_origem'].get('Formulário do site')")" "$(sql "SELECT count(*) FROM leads WHERE excluido_em IS NULL AND entrada='$HOJE' AND origem='Formulário do site'")"
 ck "um item por lead na lista" "$(jq_py "len(d['lista'])")" "$(jq_py "d['leads']['total']")"
 ck "soma dos corretores = total" "$(jq_py "sum(c['leads'] for c in d['corretores'])")" "$(jq_py "d['leads']['total']")"
+ck "andamento da safra: visitas agendadas" "$(jq_py "d['leads']['andamento']['visita_agendada']")" "$(sql "SELECT count(*) FROM leads WHERE excluido_em IS NULL AND entrada='$HOJE' AND visita_data IS NOT NULL")"
+ck "lista traz a visita do lead" "$(jq_py "[x['visita_agendada'] for x in d['lista'] if x['id']==$LA][0]")" "$(date -v+3d +%F) 10:30"
+ck "atividade do período: visitas feitas hoje" "$(jq_py "d['atividade_no_periodo']['total']['visitas_feitas']")" "$(sql "SELECT count(*) FROM leads WHERE excluido_em IS NULL AND visita_feita_em='$HOJE'")"
+ck "andamento por corretor soma o total" "$(jq_py "sum(c['andamento']['visita_feita'] for c in d['corretores'])")" "$(jq_py "d['leads']['andamento']['visita_feita']")"
 hasnt "nenhum nome de cliente sai" 'Lead Site Teste'
 hasnt "nenhum telefone de cliente sai" '987650001'
 hasnt "telefone escrito na observação é ocultado" '98765-4321'
@@ -371,6 +431,9 @@ sql "DROP TABLE log_acessos; DROP TABLE log_exportacoes"
 MIG='require "app/inc/bootstrap.php"; require "app/inc/schema.php"; echo implode("; ", migrar()) ?: "nada a fazer";'
 ck "migrar() cria as tabelas que faltam" "$(php -r "$MIG")" 'tabela nova: log_acessos; tabela nova: log_exportacoes'
 ck "migrar() de novo não faz nada" "$(php -r "$MIG")" 'nada a fazer'
+sql "DROP INDEX ix_leads_retorno; ALTER TABLE leads DROP COLUMN proximo_contato"
+ck "migrar() acrescenta a coluna que falta" "$(php -r "$MIG")" 'coluna nova: leads.proximo_contato; índice novo: ix_leads_retorno'
+ck "migrar() depois da coluna não faz nada" "$(php -r "$MIG")" 'nada a fazer'
 
 echo; echo "passaram: $OK · falharam: $FALHA"
 [ "$FALHA" -eq 0 ]

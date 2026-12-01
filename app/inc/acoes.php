@@ -101,9 +101,58 @@ function acao_lead_obs(): void
     $l = lead_permitido((int)($_POST['id'] ?? 0));
     $obs = trim(str_replace(["\r\n", "\r"], "\n", (string)($_POST['valor'] ?? '')));
     if (mb_strlen($obs) > OBS_MAX) falha(422, 'As observações aceitam até ' . OBS_MAX . ' caracteres.');
+    if ($obs === $l['observacoes']) concluir('Nada mudou nas observações');
     q('UPDATE leads SET observacoes = ?, atualizado_em = ? WHERE id = ?', [$obs, agora(), $l['id']]);
-    evento((int)$l['id'], 'observacoes');
+    evento((int)$l['id'], 'observacoes', $obs);   // o texto fica no histórico: cada versão, com quem escreveu e quando
     concluir('Observações salvas');
+}
+
+/* ---------- Andamento do atendimento: marcações de um toque (corretor e admin) ----------
+   Visita feita e proposta valem para hoje; visita agendada pede a data (hora opcional); próximo contato aceita um
+   atalho em dias ou uma data. Desfazer limpa a marcação. Tudo fica no histórico, e a primeira marcação num lead
+   Novo o passa para Em andamento. */
+function acao_lead_andamento(): void
+{
+    $l = lead_permitido((int)($_POST['id'] ?? 0));
+    $tipo = (string)($_POST['tipo'] ?? '');
+    if (!isset(ANDAMENTO[$tipo])) falha(422, 'Marcação inválida.');
+    $hoje = date('Y-m-d');
+    $desfazer = ($_POST['desfazer'] ?? '') === '1';
+    $colunas = ['visita_agendada' => ['visita_data', 'visita_hora'], 'visita_feita' => ['visita_feita_em'], 'proposta' => ['proposta_em'], 'proximo_contato' => ['proximo_contato']];
+    $set = [];
+    if ($desfazer) {
+        foreach ($colunas[$tipo] as $c) $set[$c] = null;
+        $det = ANDAMENTO[$tipo];
+        $msg = ANDAMENTO[$tipo] . ($tipo === 'proximo_contato' ? ': sem data' : ': desfeito');
+    } elseif ($tipo === 'visita_agendada') {
+        $d = data_iso((string)($_POST['data'] ?? ''));
+        if ($d === null) falha(422, 'Escolha a data da visita.');
+        if ($d < date('Y-m-d', strtotime('-60 days')) || $d > date('Y-m-d', strtotime('+365 days'))) falha(422, 'A data da visita precisa estar entre 60 dias atrás e 1 ano à frente.');
+        $h = trim((string)($_POST['hora'] ?? ''));
+        if ($h !== '' && !preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $h)) falha(422, 'Hora inválida.');
+        $set = ['visita_data' => $d, 'visita_hora' => $h !== '' ? $h : null];
+        $det = data_br($d) . ($h !== '' ? " às $h" : '');
+        $msg = 'Visita agendada: ' . dia_semana($d) . ' ' . $det;
+    } elseif ($tipo === 'proximo_contato') {
+        $dias = (int)($_POST['dias'] ?? 0);
+        $d = $dias >= 1 && $dias <= 60 ? date('Y-m-d', strtotime("+$dias days")) : data_iso((string)($_POST['data'] ?? ''));
+        if ($d === null) falha(422, 'Escolha a data do próximo contato.');
+        if ($d < $hoje || $d > date('Y-m-d', strtotime('+365 days'))) falha(422, 'O próximo contato precisa ser de hoje até 1 ano à frente.');
+        $set = ['proximo_contato' => $d];
+        $det = data_br($d);
+        $msg = 'Próximo contato: ' . dia_semana($d) . ' ' . $det;
+    } else {
+        $set = [$colunas[$tipo][0] => $hoje];
+        $det = data_br($hoje);
+        $msg = ANDAMENTO[$tipo] . ' registrada hoje';
+    }
+    if (!$desfazer && $l['status'] === 'novo') $set['status'] = 'andamento';
+    $set['atualizado_em'] = agora();
+    q('UPDATE leads SET ' . implode(', ', array_map(fn($c) => "$c = ?", array_keys($set))) . ' WHERE id = ?', [...array_values($set), $l['id']]);
+    evento((int)$l['id'], $desfazer ? 'desfazer' : $tipo, $det);
+    if (isset($set['status'])) evento((int)$l['id'], 'status', STATUS['novo'] . ' → ' . STATUS['andamento']);
+    $novo = um('SELECT * FROM leads WHERE id = ?', [$l['id']]);
+    concluir($msg, ['status' => $novo['status'], 'antes' => $l['status'], 'bloco' => bloco_andamento($novo, false), 'tags' => tags_andamento($novo)]);
 }
 
 /* ---------- Leads: só admin ---------- */
@@ -132,11 +181,13 @@ function acao_lead_salvar(): void
     $nome = trim((string)($_POST['nome'] ?? ''));
     $tel = telefone_limpo((string)($_POST['telefone'] ?? ''));
     $entrada = data_iso((string)($_POST['entrada'] ?? '')) ?? date('Y-m-d');
-    $origem = in_array($_POST['origem'] ?? '', ORIGENS, true) ? $_POST['origem'] : 'Outro';
+    $origem = in_array($_POST['origem'] ?? '', ORIGENS, true) ? (string)$_POST['origem'] : '';
     $cid = corretor_valido($_POST['corretor_id'] ?? '');
     $erros = [];
     if ($nome === '' || mb_strlen($nome) > 160) $erros[] = 'Informe o nome (até 160 caracteres).';
     if ($tel === null) $erros[] = 'Informe o WhatsApp com DDD (10 ou 11 dígitos).';
+    // A origem não tem valor padrão: é ela que separa o lead do anúncio do lead que chamou sem anúncio.
+    if ($origem === '') $erros[] = 'Escolha a origem do lead (Anúncio Meta, WhatsApp sem anúncio, Direct…).';
     // Imóvel: um campo só. Aceita o link da página do site, o código do imóvel ou um texto livre (região, outro imóvel).
     $ref = mb_substr(trim((string)($_POST['imovel_ref'] ?? '')), 0, 255);
     $site = imoveis_site();
@@ -286,6 +337,7 @@ function chave_coluna(string $s): string
 function origem_da_planilha(string $o, bool $tem_utm): string
 {
     $k = chave_coluna($o);
+    if (str_contains($k, 'anuncio') || str_contains($k, 'meta ads') || str_contains($k, 'trafego') || $k === 'ads' || $k === 'meta') return 'Anúncio Meta (WhatsApp)';
     if (str_contains($k, 'whats')) return 'WhatsApp Business';
     if (str_contains($k, 'insta') || str_contains($k, 'direct') || $k === 'dm') return 'Direct do Instagram';
     if ($tem_utm || str_contains($k, 'site') || str_contains($k, 'form') || str_contains($k, 'landing') || str_contains($k, 'acesso') || str_contains($k, 'reel')) return 'Formulário do site';

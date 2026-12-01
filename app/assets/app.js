@@ -1,4 +1,4 @@
-/* CRM de leads: abrir o detalhe, trocar status, salvar observações e atribuir corretor sem recarregar a página. */
+/* CRM de leads: abrir o detalhe, trocar status, marcar o andamento, salvar observações e atribuir corretor sem recarregar a página. */
 (function () {
   'use strict';
   var base = document.body.dataset.base || '';
@@ -35,16 +35,82 @@
     var el = document.querySelector('[data-n="' + chave + '"]');
     if (el) el.textContent = Math.max(0, (parseInt(el.textContent, 10) || 0) + delta);
   }
+  /* Um lead aberto por vez: os outros fecham e a lista apaga os demais, para não confundir de quem é a ficha. */
   function abrir(li, abre) {
     var b = li.querySelector('.abrir'), det = li.querySelector('.det');
     if (abre === undefined) abre = det.hidden;
+    if (abre) {
+      Array.prototype.forEach.call(document.querySelectorAll('.lead.aberto'), function (o) { if (o !== li) abrir(o, false); });
+    }
     det.hidden = !abre;
     b.setAttribute('aria-expanded', String(abre));
+    li.classList.toggle('aberto', abre);
+    var lista = li.closest('.lista');
+    if (lista) lista.classList.toggle('foco', !!lista.querySelector('.lead.aberto'));
+    if (abre) {
+      var topo = li.getBoundingClientRect().top;
+      if (topo < 0 || topo > window.innerHeight * 0.55) li.scrollIntoView({ block: 'start' });
+    }
+  }
+  function mudouStatus(li, antes, status) {
+    var st = li.querySelector('.st');
+    if (st) st.dataset.s = status;
+    var sel = li.querySelector('[data-acao="lead_status"]');
+    if (sel) { sel.value = status; sel.dataset.anterior = status; }
+    var m = li.querySelector('[data-motivo]');
+    if (m) m.hidden = status !== 'perdido';
+    if (antes === status) return;
+    conta(antes, -1); conta(status, 1);
+    var aberto = function (x) { return x === 'novo' || x === 'andamento'; };
+    if (aberto(antes) && !aberto(status)) conta('abertos', -1);
+    if (!aberto(antes) && aberto(status)) conta('abertos', 1);
+  }
+  /* Andamento do atendimento: marca, troca a data ou desfaz, e redesenha o bloco e as etiquetas com o que o servidor devolveu. */
+  function marcar(li, bt, dados) {
+    bt.disabled = true;
+    dados.id = li.dataset.id;
+    enviar('lead_andamento', dados).then(function (j) {
+      var and = li.querySelector('[data-and]');
+      if (and) and.outerHTML = j.bloco;
+      var tg = li.querySelector('[data-tags]');
+      if (tg) tg.outerHTML = j.tags;
+      mudouStatus(li, j.antes, j.status);
+      aviso(j.msg);
+    }).catch(function (err) {
+      bt.disabled = false;
+      aviso(err.message, true);
+    });
   }
 
   document.addEventListener('click', function (e) {
-    var b = e.target.closest('.abrir');
+    var b = e.target.closest('.abrir, .linha > [data-tags]');   // tocar nas etiquetas também abre a ficha
     if (b) { abrir(b.closest('.lead')); return; }
+    var ab = e.target.closest('[data-abre]');
+    if (ab) {
+      var and = ab.closest('[data-and]');
+      Array.prototype.forEach.call(and.querySelectorAll('.and-form'), function (f) { f.hidden = f.dataset.form !== ab.dataset.abre; });
+      var campo = and.querySelector('.and-form:not([hidden]) [data-data]');
+      if (campo) campo.focus();
+      return;
+    }
+    var fe = e.target.closest('[data-fecha]');
+    if (fe) { fe.closest('.and-form').hidden = true; return; }
+    var mk = e.target.closest('[data-marca]');
+    if (mk) {
+      var dados = { tipo: mk.dataset.marca };
+      var form = mk.closest('.and-form');
+      if (mk.dataset.dias) dados.dias = mk.dataset.dias;
+      else if (form) {
+        var d = form.querySelector('[data-data]'), h = form.querySelector('[data-hora]');
+        if (d && !d.value) { aviso('Escolha a data.', true); d.focus(); return; }
+        if (d) dados.data = d.value;
+        if (h) dados.hora = h.value;
+      }
+      marcar(mk.closest('.lead'), mk, dados);
+      return;
+    }
+    var dz = e.target.closest('[data-desfaz]');
+    if (dz) { marcar(dz.closest('.lead'), dz, { tipo: dz.dataset.desfaz, desfazer: '1' }); return; }
     var s = e.target.closest('[data-salvar-obs]');
     if (s) {
       var li = s.closest('.lead');
@@ -65,16 +131,8 @@
     enviar(acao, { id: li.dataset.id, valor: el.value }).then(function (j) {
       el.dataset.anterior = el.value;
       if (acao === 'lead_status') {
-        el.closest('.st').dataset.s = j.status;
-        var m = li.querySelector('[data-motivo]');
-        if (m) m.hidden = j.status !== 'perdido';
+        mudouStatus(li, j.antes, j.status);
         if (j.status === 'perdido') abrir(li, true);
-        if (j.antes !== j.status) {
-          conta(j.antes, -1); conta(j.status, 1);
-          var aberto = function (x) { return x === 'novo' || x === 'andamento'; };
-          if (aberto(j.antes) && !aberto(j.status)) conta('abertos', -1);
-          if (!aberto(j.antes) && aberto(j.status)) conta('abertos', 1);
-        }
       }
       if (acao === 'lead_atribuir') {
         var sub = li.querySelector('[data-cor]');

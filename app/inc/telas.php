@@ -120,7 +120,12 @@ function texto_evento(array $ev): string
         case 'importar': return 'Importado da planilha';
         case 'status': return 'Status: ' . $d;
         case 'motivo': return 'Motivo da perda: ' . $d;
-        case 'observacoes': return 'Observações atualizadas';
+        case 'observacoes': return $d !== '' ? 'Observações: ' . $d : 'Observações atualizadas';
+        case 'visita_agendada': return 'Visita agendada para ' . $d;
+        case 'visita_feita': return 'Visita feita' . ($d !== '' ? ' em ' . $d : '');
+        case 'proposta': return 'Proposta' . ($d !== '' ? ' em ' . $d : '');
+        case 'proximo_contato': return 'Próximo contato: ' . $d;
+        case 'desfazer': return 'Desfeito: ' . $d;
         case 'atribuir': return $d === 'A distribuir' || $d === '' ? 'Voltou para A distribuir' : 'Atribuído a ' . $d;
         case 'editar': return 'Dados do lead editados';
         case 'excluir': return 'Lead excluído';
@@ -147,6 +152,91 @@ function bloco_historico(array $evs, bool $ocultar = false): string
     return '<details class="hist"><summary>Histórico <span class="muted num">(' . $n . ')</span></summary><ol>' . $li . '</ol></details>';
 }
 
+/* ---------- Andamento do atendimento (fase 2): visita agendada, visita feita, proposta, próximo contato ---------- */
+function data_curta(?string $iso, bool $semana = true): string
+{
+    $t = $iso ? strtotime($iso) : false;
+    return $t ? ($semana ? dia_semana($iso) . ' ' : '') . date('d/m', $t) : '';
+}
+function retorno_txt(string $d): array   // [texto, classe]
+{
+    $hoje = date('Y-m-d');
+    if ($d < $hoje) return ['Retorno atrasado · ' . data_curta($d, false), 'atraso'];
+    if ($d === $hoje) return ['Retornar hoje', 'hoje'];
+    if ($d === date('Y-m-d', strtotime('+1 day'))) return ['Retornar amanhã', ''];
+    return ['Retornar ' . data_curta($d), ''];
+}
+/* A etapa mais avançada do lead, para a etiqueta da lista: proposta > visitou > visita agendada. */
+function etapa_lead(array $l): ?array   // [texto, classe]
+{
+    $hoje = date('Y-m-d');
+    $vd = (string)($l['visita_data'] ?? ''); $vf = (string)($l['visita_feita_em'] ?? ''); $pr = (string)($l['proposta_em'] ?? '');
+    if ($pr !== '') return ['Proposta ' . data_curta($pr, false), 'prop'];
+    if ($vd !== '' && ($vf === '' || $vd > $vf)) {
+        $hora = (string)($l['visita_hora'] ?? '');
+        return $vd >= $hoje ? ['Visita ' . data_curta($vd) . ($hora !== '' ? ' ' . $hora : ''), 'vis'] : ['Visita de ' . data_curta($vd, false) . ': foi feita?', 'atraso'];
+    }
+    if ($vf !== '') return ['Visitou ' . data_curta($vf, false), 'ok'];
+    return null;
+}
+function tags_andamento(array $l): string
+{
+    $t = '';
+    if ($x = etapa_lead($l)) $t .= '<span class="tag ' . $x[1] . '">' . e($x[0]) . '</span>';
+    if (!empty($l['proximo_contato']) && in_array($l['status'], ['novo', 'andamento'], true)) {
+        [$txt, $cl] = retorno_txt((string)$l['proximo_contato']);
+        $t .= '<span class="tag ret' . ($cl ? ' ' . $cl : '') . '">' . e($txt) . '</span>';
+    }
+    return '<span class="tags" data-tags>' . $t . '</span>';
+}
+/* O bloco Andamento da ficha. Com $leitura (gerente, lixeira) só mostra; senão, cada item é um botão. */
+function bloco_andamento(array $l, bool $leitura): string
+{
+    $hoje = date('Y-m-d');
+    $vd = (string)($l['visita_data'] ?? ''); $hora = (string)($l['visita_hora'] ?? '');
+    $val = [
+        'visita_agendada' => $vd !== '' ? data_curta($vd) . '/' . date('Y', strtotime($vd)) . ($hora !== '' ? ' · ' . $hora : '') : '',
+        'visita_feita' => !empty($l['visita_feita_em']) ? data_br($l['visita_feita_em']) : '',
+        'proposta' => !empty($l['proposta_em']) ? data_br($l['proposta_em']) : '',
+        'proximo_contato' => !empty($l['proximo_contato']) ? data_curta($l['proximo_contato']) . '/' . date('Y', strtotime($l['proximo_contato'])) : '',
+    ];
+    $atraso = ['proximo_contato' => !empty($l['proximo_contato']) && $l['proximo_contato'] < $hoje && in_array($l['status'], ['novo', 'andamento'], true)];
+    $vazio = ['visita_agendada' => 'Escolher data', 'visita_feita' => 'Marcar hoje', 'proposta' => 'Marcar hoje', 'proximo_contato' => 'Escolher data'];
+    $abre = ['visita_agendada' => true, 'proximo_contato' => true];
+    $itens = '';
+    foreach (ANDAMENTO as $k => $rot) {
+        $on = $val[$k] !== '';
+        if ($leitura) {
+            $itens .= '<div class="and-it' . ($on ? ' on' : '') . '"><span class="and-r">' . e($rot) . '</span><span class="and-v num">' . ($on ? e($val[$k]) : '<span class="muted">Não marcado</span>') . '</span></div>';
+            continue;
+        }
+        if (!$on) {
+            $itens .= '<button type="button" class="and-it" ' . (isset($abre[$k]) ? 'data-abre="' . $k . '"' : 'data-marca="' . $k . '"') . '>'
+                . '<span class="and-r">' . e($rot) . '</span><span class="and-v">' . $vazio[$k] . '</span></button>';
+            continue;
+        }
+        $itens .= '<div class="and-it on' . (!empty($atraso[$k]) ? ' atraso' : '') . '"><span class="and-r">' . e($rot) . '</span><span class="and-v num">' . e($val[$k]) . (!empty($atraso[$k]) ? ' · atrasado' : '') . '</span>'
+            . '<span class="and-x">' . (isset($abre[$k]) ? '<button type="button" data-abre="' . $k . '">Trocar</button>' : '')
+            . '<button type="button" data-desfaz="' . $k . '">' . ($k === 'proximo_contato' ? 'Limpar' : 'Desfazer') . '</button></span></div>';
+    }
+    $h = '<div class="and" data-and><span class="rotulo">Andamento do atendimento</span><div class="and-g' . ($leitura ? ' leitura' : '') . '">' . $itens . '</div>';
+    if ($leitura) return $h . '</div>';
+    $id = (int)$l['id'];
+    $min = date('Y-m-d', strtotime('-60 days')); $max = date('Y-m-d', strtotime('+365 days'));
+    $h .= '<div class="and-form" data-form="visita_agendada" hidden><div class="and-campos">'
+        . '<div><label for="vd-' . $id . '">Data da visita</label><input class="campo" type="date" id="vd-' . $id . '" data-data min="' . $min . '" max="' . $max . '" value="' . e($vd) . '"></div>'
+        . '<div><label for="vh-' . $id . '">Hora <span class="muted">(opcional)</span></label><input class="campo" type="time" id="vh-' . $id . '" data-hora step="900" value="' . e($hora) . '"></div></div>'
+        . '<div class="acoes"><button type="button" class="btn btn-primary btn-small" data-marca="visita_agendada">Salvar visita</button><button type="button" class="btn btn-ghost btn-small" data-fecha>Cancelar</button></div></div>';
+    $h .= '<div class="and-form" data-form="proximo_contato" hidden><div class="and-atalhos">'
+        . '<button type="button" class="chip" data-marca="proximo_contato" data-dias="1">Amanhã</button>'
+        . '<button type="button" class="chip" data-marca="proximo_contato" data-dias="3">Em 3 dias</button>'
+        . '<button type="button" class="chip" data-marca="proximo_contato" data-dias="7">Em 1 semana</button>'
+        . '<button type="button" class="chip" data-marca="proximo_contato" data-dias="15">Em 15 dias</button></div>'
+        . '<div class="and-campos"><div><label for="pc-' . $id . '">Ou escolha a data</label><input class="campo" type="date" id="pc-' . $id . '" data-data min="' . $hoje . '" max="' . $max . '"></div></div>'
+        . '<div class="acoes"><button type="button" class="btn btn-primary btn-small" data-marca="proximo_contato">Salvar data</button><button type="button" class="btn btn-ghost btn-small" data-fecha>Cancelar</button></div></div>';
+    return $h . '</div>';
+}
+
 function linha_lead(array $l, string $modo, array $cors, bool $lixeira, array $hist = []): string
 {
     $id = (int)$l['id'];
@@ -163,7 +253,7 @@ function linha_lead(array $l, string $modo, array $cors, bool $lixeira, array $h
     } else {
         $h .= '<span class="st" data-s="' . e($l['status']) . '"><select aria-label="Status de ' . e($l['nome']) . '" data-acao="lead_status">' . opcoes(STATUS, $l['status']) . '</select></span>';
     }
-    $h .= '</div><div class="det" id="det-' . $id . '" hidden><dl class="dados">'
+    $h .= tags_andamento($l) . '</div><div class="det" id="det-' . $id . '" hidden><dl class="dados">'
         // O gerente vê o telefone parcial, na ficha, nas observações e no histórico; o número completo fica com corretor e admin.
         . '<div><dt>WhatsApp</dt><dd class="num">' . e($modo === 'gerente' ? telefone_parcial($l['telefone']) : telefone_fmt($l['telefone'])) . '</dd></div>'
         . '<div><dt>Imóvel de referência</dt><dd>';
@@ -181,6 +271,7 @@ function linha_lead(array $l, string $modo, array $cors, bool $lixeira, array $h
     if ($modo !== 'gerente') {
         $h .= '<div class="acoes"><a class="btn btn-gold" href="https://wa.me/55' . e($l['telefone']) . '" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-wa"/></svg>Abrir WhatsApp</a></div>';
     }
+    $h .= bloco_andamento($l, $leitura);
     if ($leitura) {
         $h .= '<div class="obs"><span class="rotulo">Observações</span>'
             . ($l['observacoes'] !== '' ? '<p class="obs-lida">' . nl2br(e($modo === 'gerente' ? ocultar_telefones($l['observacoes']) : $l['observacoes'])) . '</p>' : '<p class="obs-lida muted">Sem observações.</p>') . '</div>';
@@ -219,7 +310,7 @@ function tela_leads(array $u): void
     $modo = $adm ? 'admin' : ($geral ? 'gerente' : 'corretor');
     $f = (string)($_GET['f'] ?? 'abertos');   // a tela abre só com o que ainda está em atendimento
     $fc = $geral ? (int)($_GET['c'] ?? 0) : 0;
-    $validos = array_merge(['abertos', 'todos'], array_keys(STATUS), $geral ? ['distribuir', 'parados', 'excluidos'] : []);
+    $validos = array_merge(['abertos', 'retornos', 'todos'], array_keys(STATUS), $geral ? ['distribuir', 'parados', 'excluidos'] : []);
     if (!in_array($f, $validos, true)) $f = 'abertos';
     $lixeira = $f === 'excluidos';
     $_SESSION['lista_qs'] = http_build_query(array_filter(['r' => 'leads', 'f' => $f === 'abertos' ? '' : $f, 'c' => $fc ?: '']));
@@ -235,12 +326,15 @@ function tela_leads(array $u): void
         $cont[$r['status']] = (int)$r['n']; $cont['todos'] += (int)$r['n']; $cont['distribuir'] += (int)$r['sem'];
     }
     $cont['abertos'] = $cont['novo'] + $cont['andamento'];
+    // Retornos: lead em aberto com o próximo contato marcado para hoje ou já vencido.
+    $cont['retornos'] = (int)valor("SELECT COUNT(*) FROM leads l WHERE " . ($geral ? 'l.excluido_em IS NULL' : $escopo) . " AND l.status IN ('novo', 'andamento') AND l.proximo_contato <= ?", [...($geral ? [] : $pe), date('Y-m-d')]);
     if (isset(STATUS[$f])) { $onde[] = 'l.status = ?'; $p[] = $f; }
     if ($f === 'abertos') $onde[] = "l.status IN ('novo', 'andamento')";
+    if ($f === 'retornos') { $onde[] = "l.status IN ('novo', 'andamento') AND l.proximo_contato <= ?"; $p[] = date('Y-m-d'); }
     if ($f === 'distribuir') $onde[] = 'l.corretor_id IS NULL';
     if ($f === 'parados') { $onde[] = "l.status IN ('novo', 'andamento') AND l.atualizado_em < ?"; $p[] = date('Y-m-d H:i:s', time() - DIAS_PARADO * 86400); }
     if ($fc) { $onde[] = 'l.corretor_id = ?'; $p[] = $fc; }
-    $leads = q('SELECT l.*, u.nome AS corretor FROM leads l LEFT JOIN usuarios u ON u.id = l.corretor_id WHERE ' . implode(' AND ', $onde) . ' ORDER BY l.entrada DESC, l.id DESC LIMIT 500', $p)->fetchAll();
+    $leads = q('SELECT l.*, u.nome AS corretor FROM leads l LEFT JOIN usuarios u ON u.id = l.corretor_id WHERE ' . implode(' AND ', $onde) . ' ORDER BY ' . ($f === 'retornos' ? 'l.proximo_contato, ' : '') . 'l.entrada DESC, l.id DESC LIMIT 500', $p)->fetchAll();
 
     $hist = historicos(array_map(fn($l) => (int)$l['id'], $leads));
 
@@ -262,17 +356,18 @@ function tela_leads(array $u): void
             : ($geral ? 'Acompanhe os leads de toda a equipe. Concluídos e perdidos ficam nos filtros.'
                 : 'Seus leads em aberto. Toque em um nome para ver o contato e as observações.')) . '</p></div>'
         . ($adm ? '<a class="btn btn-primary" href="' . e(url('lead_form')) . '">Novo lead</a>' : '') . '</div>'
-        . '<div class="filtros">' . $chip('abertos', 'Em aberto', $cont['abertos']) . $chip('todos', 'Todos', $cont['todos']) . ($geral ? $chip('distribuir', 'A distribuir', $cont['distribuir']) : '')
+        . '<div class="filtros">' . $chip('abertos', 'Em aberto', $cont['abertos']) . $chip('retornos', 'Retornar hoje', $cont['retornos'], $cont['retornos'] ? 'retorno' : '') . $chip('todos', 'Todos', $cont['todos']) . ($geral ? $chip('distribuir', 'A distribuir', $cont['distribuir']) : '')
         . $chip('novo', 'Novo', $cont['novo'], 'novo') . $chip('andamento', 'Em andamento', $cont['andamento'], 'andamento')
         . $chip('concluido', 'Concluído', $cont['concluido'], 'concluido') . $chip('perdido', 'Perdido', $cont['perdido'], 'perdido')
         . ($geral ? $chip('excluidos', 'Excluídos', null) : '') . '</div>'
         . '<form class="busca' . ($geral ? ' dupla' : '') . '" method="get" action="' . e(base()) . '/"><input type="hidden" name="r" value="leads">'
         . ($geral ? '<select class="campo" name="c" aria-label="Filtrar por corretor" data-envia>' . opcoes($cors_filtro, $fc ?: '', 'Todos os corretores') . '</select>' : '')
-        . '<select class="campo" name="f" aria-label="Filtrar por status" title="Em aberto = Novo e Em andamento" data-envia>' . opcoes(['todos' => 'Todos os status'] + STATUS + ($geral ? ['distribuir' => 'A distribuir', 'parados' => 'Parados há ' . DIAS_PARADO . ' dias ou mais', 'excluidos' => 'Excluídos'] : []), $f === 'abertos' ? '' : $f, 'Em aberto') . '</select>'
+        . '<select class="campo" name="f" aria-label="Filtrar por status" title="Em aberto = Novo e Em andamento" data-envia>' . opcoes(['todos' => 'Todos os status', 'retornos' => 'Retornar hoje (e atrasados)'] + STATUS + ($geral ? ['distribuir' => 'A distribuir', 'parados' => 'Parados há ' . DIAS_PARADO . ' dias ou mais', 'excluidos' => 'Excluídos'] : []), $f === 'abertos' ? '' : $f, 'Em aberto') . '</select>'
         . '<noscript><button class="btn btn-ghost" type="submit">Filtrar</button></noscript></form>'
         . '<ul class="lista"><li class="cab" aria-hidden="true"><span>Entrada</span><span>Nome</span><span>Status</span></li>';
     if (!$leads) {
-        if ($f === 'abertos' && !$fc) $vazio = $cont['todos'] ? 'Nenhum lead em aberto. Os concluídos e perdidos estão nos filtros acima.' : ($adm ? 'Ainda não há leads. Use Novo lead ou Importar para começar.' : 'Você ainda não tem leads atribuídos.');
+        if ($f === 'retornos') $vazio = 'Nenhum retorno para hoje. Marque o próximo contato na ficha de cada lead para ele aparecer aqui no dia.';
+        elseif ($f === 'abertos' && !$fc) $vazio = $cont['todos'] ? 'Nenhum lead em aberto. Os concluídos e perdidos estão nos filtros acima.' : ($adm ? 'Ainda não há leads. Use Novo lead ou Importar para começar.' : 'Você ainda não tem leads atribuídos.');
         else $vazio = 'Nenhum lead neste filtro.';
         $h .= '<li class="vazio">' . $vazio . '</li>';
     }
@@ -285,7 +380,7 @@ function tela_leads(array $u): void
 function tela_lead_form(array $u): void
 {
     $id = (int)($_GET['id'] ?? 0);
-    $l = $id ? lead_permitido($id) : ['entrada' => date('Y-m-d'), 'nome' => '', 'telefone' => '', 'imovel_codigo' => '', 'imovel_titulo' => '', 'origem' => ORIGENS[0], 'corretor_id' => ''];
+    $l = $id ? lead_permitido($id) : ['entrada' => date('Y-m-d'), 'nome' => '', 'telefone' => '', 'imovel_codigo' => '', 'imovel_titulo' => '', 'origem' => '', 'corretor_id' => ''];
     $l['imovel_ref'] = $l['imovel_codigo'] ? (string)$l['imovel_codigo'] : (string)($l['imovel_titulo'] ?? '');
     $dup = $_SESSION['form_dup'] ?? null;
     $erros = $_SESSION['form_erros'] ?? [];
@@ -309,7 +404,8 @@ function tela_lead_form(array $u): void
         . '<div class="larga"><label for="n-im">Imóvel de referência</label>'
         . '<input class="campo" id="n-im" name="imovel_ref" maxlength="255" autocomplete="off" spellcheck="false" placeholder="Cole o link da página do imóvel ou digite o código" value="' . e($l['imovel_ref']) . '" data-imoveis="' . e(json_encode($mapa, JSON_UNESCAPED_UNICODE)) . '">'
         . '<p class="dica" id="n-im-dica" aria-live="polite">Aceita o link do site, o código (ex.: 2741071) ou um texto livre, como o nome de um bairro.</p></div>'
-        . '<div><label for="n-or">Origem</label><select class="campo" id="n-or" name="origem">' . opcoes(ORIGENS, $l['origem']) . '</select></div>'
+        . '<div><label for="n-or">Origem</label><select class="campo" id="n-or" name="origem" required aria-describedby="n-or-dica">' . opcoes(ORIGENS, $l['origem'], 'Escolha a origem') . '</select>'
+        . '<p class="dica" id="n-or-dica">Anúncio Meta: a conversa começou num anúncio pago (no WhatsApp aparece o anúncio em cima da primeira mensagem). WhatsApp Business: a pessoa chamou sem anúncio.</p></div>'
         . '<div><label for="n-cor">Corretor</label><select class="campo" id="n-cor" name="corretor_id">' . opcoes($cors, $l['corretor_id'], 'A distribuir') . '</select></div>'
         . '<div><label for="n-dt">Data de entrada</label><input class="campo" id="n-dt" name="entrada" type="date" value="' . e($l['entrada']) . '"></div>'
         . '</div>'

@@ -33,6 +33,11 @@ function criar_tabelas(): void
             motivo_perda VARCHAR(40) NULL,
             corretor_id INT NULL,
             observacoes VARCHAR(300) NOT NULL DEFAULT '',
+            visita_data DATE NULL,
+            visita_hora VARCHAR(5) NULL,
+            visita_feita_em DATE NULL,
+            proposta_em DATE NULL,
+            proximo_contato DATE NULL,
             criado_em DATETIME NOT NULL,
             atualizado_em DATETIME NOT NULL,
             excluido_em DATETIME NULL
@@ -42,7 +47,7 @@ function criar_tabelas(): void
             lead_id INT NOT NULL,
             usuario_id INT NULL,
             acao VARCHAR(30) NOT NULL,
-            detalhe VARCHAR(255) NOT NULL DEFAULT '',
+            detalhe VARCHAR(400) NOT NULL DEFAULT '',
             quando DATETIME NOT NULL
         )$fim",
         "CREATE TABLE IF NOT EXISTS tentativas_login (
@@ -82,6 +87,7 @@ function criar_tabelas(): void
         'CREATE INDEX ix_leads_status ON leads (status)',
         'CREATE INDEX ix_leads_telefone ON leads (telefone)',
         'CREATE INDEX ix_eventos_lead ON lead_eventos (lead_id)',
+        'CREATE INDEX ix_leads_retorno ON leads (proximo_contato)',
         'CREATE INDEX ix_tentativas ON tentativas_login (quando)',
         'CREATE INDEX ix_log_acessos ON log_acessos (quando)',
         'CREATE INDEX ix_log_exportacoes ON log_exportacoes (quando)',
@@ -98,6 +104,20 @@ function tabelas_existentes(): array
     return q($sql)->fetchAll(PDO::FETCH_COLUMN);
 }
 
+/* Colunas acrescentadas depois da instalação: o mesmo tipo do CREATE TABLE acima. */
+const COLUNAS_NOVAS = [
+    'leads' => ['visita_data' => 'DATE NULL', 'visita_hora' => 'VARCHAR(5) NULL', 'visita_feita_em' => 'DATE NULL',
+                'proposta_em' => 'DATE NULL', 'proximo_contato' => 'DATE NULL'],   // fase 2 (01/12/2026)
+];
+
+function colunas_existentes(string $tabela): array
+{
+    if (db()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        return q('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [$tabela])->fetchAll(PDO::FETCH_COLUMN);
+    }
+    return array_column(q('PRAGMA table_info(' . $tabela . ')')->fetchAll(), 'name');
+}
+
 /* Ajustes em bancos já instalados. Idempotente: pode rodar quantas vezes for preciso. */
 function migrar(): array
 {
@@ -106,7 +126,22 @@ function migrar(): array
     $antes = tabelas_existentes();
     criar_tabelas();
     foreach (array_diff(tabelas_existentes(), $antes) as $t) $feito[] = "tabela nova: $t";
+    // Colunas novas: nomes e tipos vêm da lista fixa acima, nunca de quem chama.
+    foreach (COLUNAS_NOVAS as $t => $cols) {
+        $tem = colunas_existentes($t);
+        foreach ($cols as $c => $tipo) {
+            if (in_array($c, $tem, true)) continue;
+            db()->exec("ALTER TABLE $t ADD COLUMN $c $tipo");
+            $feito[] = "coluna nova: $t.$c";
+        }
+    }
+    try { db()->exec('CREATE INDEX ix_leads_retorno ON leads (proximo_contato)'); $feito[] = 'índice novo: ix_leads_retorno'; } catch (Throwable $x) { /* já existe */ }
     if (db()->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return $feito;   // SQLite não limita o tamanho do texto
+    $det = (int)valor("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'lead_eventos' AND COLUMN_NAME = 'detalhe'");
+    if ($det > 0 && $det < EVENTO_MAX) {
+        db()->exec("ALTER TABLE lead_eventos MODIFY detalhe VARCHAR(" . EVENTO_MAX . ") NOT NULL DEFAULT ''");
+        $feito[] = "lead_eventos.detalhe: $det -> " . EVENTO_MAX;
+    }
     $tam = (int)valor("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'leads' AND COLUMN_NAME = 'observacoes'");
     if ($tam > 0 && $tam < OBS_MAX) {
         db()->exec("ALTER TABLE leads MODIFY observacoes VARCHAR(" . OBS_MAX . ") NOT NULL DEFAULT ''");

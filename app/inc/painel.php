@@ -67,14 +67,19 @@ function rotulo_campanha(?string $utm): string
 function tela_painel(array $u): void
 {
     [$per, $de, $ate] = periodo_painel((string)($_GET['p'] ?? '30d'));
-    $leads = q('SELECT l.entrada, l.status, l.origem, l.interesse, l.imovel_codigo, l.imovel_titulo, l.utm, l.corretor_id, u.nome AS corretor
+    $leads = q('SELECT l.entrada, l.status, l.origem, l.interesse, l.imovel_codigo, l.imovel_titulo, l.utm, l.corretor_id, u.nome AS corretor,
+                       l.visita_data, l.visita_feita_em, l.proposta_em
                 FROM leads l LEFT JOIN usuarios u ON u.id = l.corretor_id
                 WHERE l.excluido_em IS NULL AND l.entrada >= ? AND l.entrada <= ?', [$de, $ate])->fetchAll();
     $total = count($leads);
     $st = array_fill_keys(array_keys(STATUS), 0);
     $origem = $campanha = $material = $porDia = $conta_material = $nomes_material = [];
-    $cor = [];   // nome => [abertos, concluidos, perdidos, total]
+    $cor = [];   // nome => [abertos, concluidos, perdidos, total, visitas feitas, propostas]
+    $funil = ['visita_agendada' => 0, 'visita_feita' => 0, 'proposta' => 0];
     foreach ($leads as $l) {
+        if ($l['visita_data']) $funil['visita_agendada']++;
+        if ($l['visita_feita_em']) $funil['visita_feita']++;
+        if ($l['proposta_em']) $funil['proposta']++;
         $st[$l['status']] = ($st[$l['status']] ?? 0) + 1;
         $origem[$l['origem']] = ($origem[$l['origem']] ?? 0) + 1;
         if (in_array($l['origem'], ['Formulário do site', 'Isca do site'], true)) {
@@ -88,9 +93,11 @@ function tela_painel(array $u): void
         $d = substr((string)$l['entrada'], 0, 10);
         $porDia[$d] = ($porDia[$d] ?? 0) + 1;
         $n = $l['corretor_id'] ? ((string)($l['corretor'] ?? '') ?: 'Usuário removido') : 'A distribuir';
-        $cor[$n] ??= [0, 0, 0, 0];
+        $cor[$n] ??= [0, 0, 0, 0, 0, 0];
         $cor[$n][$l['status'] === 'concluido' ? 1 : ($l['status'] === 'perdido' ? 2 : 0)]++;
         $cor[$n][3]++;
+        if ($l['visita_feita_em']) $cor[$n][4]++;
+        if ($l['proposta_em']) $cor[$n][5]++;
     }
     foreach ($conta_material as $k => $n) { $r = $nomes_material[$k]; $material[$r] = ($material[$r] ?? 0) + $n; }
     $abertos = $st['novo'] + $st['andamento'];
@@ -98,6 +105,7 @@ function tela_painel(array $u): void
     // "Agora", fora do período: o que pede ação hoje.
     $distribuir = (int)valor("SELECT COUNT(*) FROM leads WHERE excluido_em IS NULL AND corretor_id IS NULL AND status IN ('novo', 'andamento')");
     $parados = (int)valor("SELECT COUNT(*) FROM leads WHERE excluido_em IS NULL AND status IN ('novo', 'andamento') AND atualizado_em < ?", [date('Y-m-d H:i:s', time() - DIAS_PARADO * 86400)]);
+    $retornos = (int)valor("SELECT COUNT(*) FROM leads WHERE excluido_em IS NULL AND status IN ('novo', 'andamento') AND proximo_contato <= ?", [date('Y-m-d')]);
 
     $chips = '';
     foreach (PERIODOS_PAINEL as $k => $t) {
@@ -112,6 +120,7 @@ function tela_painel(array $u): void
     $h .= '<div class="kpis agora">'
         . '<a class="kpi' . ($distribuir ? ' atencao' : '') . '" href="' . e(url('leads', ['f' => 'distribuir'])) . '"><span class="kpi-r">A distribuir agora</span><b class="num">' . $distribuir . '</b><span class="kpi-d">leads em aberto sem corretor · ver lista</span></a>'
         . '<a class="kpi' . ($parados ? ' atencao' : '') . '" href="' . e(url('leads', ['f' => 'parados'])) . '"><span class="kpi-r">Parados</span><b class="num">' . $parados . '</b><span class="kpi-d">em aberto sem atualização há ' . DIAS_PARADO . ' dias ou mais · ver lista</span></a>'
+        . '<a class="kpi' . ($retornos ? ' atencao' : '') . '" href="' . e(url('leads', ['f' => 'retornos'])) . '"><span class="kpi-r">Retornar hoje</span><b class="num">' . $retornos . '</b><span class="kpi-d">próximo contato marcado para hoje ou atrasado · ver lista</span></a>'
         . '</div>';
 
     // Período
@@ -175,6 +184,12 @@ function tela_painel(array $u): void
     $h .= '<section class="form painel-cx"><div class="cx-t"><h2>Como estão os leads do período</h2></div>'
         . '<svg class="pilha" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">' . $pilha . '</svg><ul class="legenda">' . $leg . '</ul></section>';
 
+    // Funil do período: dos leads que entraram, quantos já têm cada marcação de andamento.
+    $etapas = ['Entraram' => $total, 'Visita agendada' => $funil['visita_agendada'], 'Visita feita' => $funil['visita_feita'], 'Proposta' => $funil['proposta'], 'Concluídos' => $st['concluido']];
+    $fl = '';
+    foreach ($etapas as $rot => $n) $fl .= barra_h($rot, $n, $total, $rot === 'Entraram' ? '' : pct_txt($n, $total));
+    $h .= '<section class="form painel-cx"><div class="cx-t"><h2>Funil dos leads do período</h2><p class="muted">Pelas marcações de andamento que os corretores fazem na ficha</p></div><ul class="hbs">' . $fl . '</ul></section>';
+
     $lista = function (string $titulo, string $sub, array $dados, int $limite) {
         $r = ranking($dados, $limite);
         $m = max($r ?: [0]);
@@ -191,10 +206,10 @@ function tela_painel(array $u): void
     uksort($cor, fn($a, $b) => $a === 'A distribuir' ? -1 : ($b === 'A distribuir' ? 1 : strcoll($a, $b)));
     $tb = '';
     foreach ($cor as $n => $c) {
-        $tb .= '<tr><td>' . e($n) . '</td><td class="num">' . $c[3] . '</td><td class="num">' . $c[0] . '</td><td class="num">' . $c[1] . '</td><td class="num">' . $c[2] . '</td><td class="num">' . pct_txt($c[1], $c[3]) . '</td></tr>';
+        $tb .= '<tr><td>' . e($n) . '</td><td class="num">' . $c[3] . '</td><td class="num">' . $c[0] . '</td><td class="num">' . $c[4] . '</td><td class="num">' . $c[5] . '</td><td class="num">' . $c[1] . '</td><td class="num">' . $c[2] . '</td><td class="num">' . pct_txt($c[1], $c[3]) . '</td></tr>';
     }
     $h .= '<section class="form painel-cx"><div class="cx-t"><h2>Por corretor</h2><p class="muted">Leads que entraram no período, pelo corretor de hoje</p></div>'
-        . '<div class="tabela"><table><thead><tr><th>Corretor</th><th>Leads</th><th>Em aberto</th><th>Concluídos</th><th>Perdidos</th><th>Conversão</th></tr></thead><tbody>' . $tb . '</tbody></table></div>'
+        . '<div class="tabela"><table><thead><tr><th>Corretor</th><th>Leads</th><th>Em aberto</th><th>Visitas feitas</th><th>Propostas</th><th>Concluídos</th><th>Perdidos</th><th>Conversão</th></tr></thead><tbody>' . $tb . '</tbody></table></div>'
         . '<p class="nota">Conversão = concluídos ÷ leads do corretor no período.</p></section>';
 
     $h .= '</div></main>';
