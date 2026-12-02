@@ -526,16 +526,16 @@ footer a:hover{border-color:var(--gold)}
 </div>
 
 <script>
-/* ===== TROCAR: configuração do imóvel (código, título, cômodos). O WhatsApp e a planilha são os mesmos para todos. ===== */
+/* ===== TROCAR: configuração do imóvel (código, título, cômodos). O WhatsApp e a entrada do CRM são os mesmos para todos. ===== */
 const CONFIG = {
   codigo: '2818936',
   titulo: 'Rua Benedito Lapin, Itaim Bibi',
   whatsapp: '5511945503596',      // 55 + DDD + número
-  endpoint: 'https://script.google.com/macros/s/AKfycbwzySt1EMvokNnTXpiIOeslLxopo_WfLSI9UWSEHWbyKqSjBvfvUJHlAFrJuPL6tO68/exec',
   consentimentoVersao: 'v2-2026-10',
   fotoSegundos: 5                 // tempo de cada foto no modo automático
 };
-const CRM_ENDPOINT = '/app/receber.php';   /* entrada de leads do CRM: a mesma para todos os imóveis */
+const CRM_ENDPOINT = '/app/receber.php';   /* entrada do CRM (leads, visitas e cliques): a mesma para todos os imóveis */
+const PREVIA = location.protocol === 'file:';   /* página aberta direto do disco: nada é enviado */
 const ROOMS = [
   {id:'living',   n:'Living',              d:'Piso de madeira, teto em concreto aparente e a varanda ao fundo'},
   {id:'sala',     n:'Sala com vista',      d:'Portas de vidro abrindo para a varanda'},
@@ -547,7 +547,7 @@ const ROOMS = [
   {id:'lavabo',   n:'Lavabo',              d:'Papel de parede estampado'},
   {id:'banheiro', n:'Banheiro da suíte',   d:'Bancada clara e janela'}
 ];
-/* Opções do formulário: o rótulo vai para a coluna "interesse" da planilha e o pedido entra na mensagem pronta do WhatsApp. */
+/* Opções do formulário: o rótulo vai para o campo "interesse" do lead no CRM e o pedido entra na mensagem pronta do WhatsApp. */
 const INTERESSES = {
   ficha:  {rotulo:'Receber a ficha completa', pedido:'gostaria de receber a ficha completa', botao:'Quero receber a ficha',
            retorno:'Seu contato chegou à equipe de Marcelo Osawa, que vai enviar a ficha completa pelo WhatsApp em breve.'},
@@ -582,22 +582,31 @@ function waLink(nome, chave) {
   if (refOrigem()) t += ` [ref: ${refOrigem()}]`;
   return `https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(t)}`;
 }
+/* Tudo vai só para o CRM (/app), desde 02/12/2026; a planilha do Google saiu. */
 function send(payload, beacon) {
-  if (!CONFIG.endpoint) return Promise.resolve(false);
+  if (PREVIA) return Promise.resolve(false);
   const body = JSON.stringify(payload);
-  if (payload.tipo === 'formulario') {   /* o lead também entra no CRM (/app), desde 24/11/2026; a planilha continua recebendo */
-    try { fetch(CRM_ENDPOINT, {method:'POST', keepalive:true, headers:{'Content-Type':'text/plain;charset=utf-8'}, body}).catch(() => {}); } catch (e) {}
-  }
   if (beacon && navigator.sendBeacon) {
-    try { return Promise.resolve(navigator.sendBeacon(CONFIG.endpoint, new Blob([body], {type:'text/plain;charset=utf-8'}))); } catch (e) {}
+    try { return Promise.resolve(navigator.sendBeacon(CRM_ENDPOINT, new Blob([body], {type:'text/plain;charset=utf-8'}))); } catch (e) {}
   }
-  return fetch(CONFIG.endpoint, {method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'}, body})
-    .then(() => true).catch(() => false);
+  return fetch(CRM_ENDPOINT, {method:'POST', keepalive:true, headers:{'Content-Type':'text/plain;charset=utf-8'}, body})
+    .then(r => r.ok).catch(() => false);
 }
 function base(tipo) {
   return Object.assign({tipo, enviado_em: new Date().toISOString(), imovel_codigo: CONFIG.codigo,
     imovel: CONFIG.titulo, pagina: location.origin + location.pathname}, ORIGEM);
 }
+/* Contagem anônima de visitas e de cliques no WhatsApp: só o código do imóvel e a origem do acesso,
+   sem cookie e sem dado pessoal. A visita conta uma vez por aba. */
+function conta(tipo) {
+  send({tipo, imovel_codigo: CONFIG.codigo, pagina: location.origin + location.pathname,
+    ref: ORIGEM.ref || '', utm_source: ORIGEM.utm_source || '', utm_medium: ORIGEM.utm_medium || ''}, true);
+}
+(() => {
+  const k = 'visita:' + location.pathname;
+  try { if (sessionStorage.getItem(k)) return; sessionStorage.setItem(k, '1'); } catch (e) {}
+  conta('visita');
+})();
 
 /* ===== Tour ===== */
 const vid = document.getElementById('vid'), pic = document.getElementById('pic');
@@ -718,7 +727,7 @@ document.querySelectorAll('[data-scroll]').forEach(a => a.addEventListener('clic
 ['topWa','dockWa','footWa'].forEach(id => {
   const a = document.getElementById(id);
   a.href = waLink('');
-  a.addEventListener('click', () => send(base('clique_whatsapp'), true));
+  a.addEventListener('click', () => conta('clique_whatsapp'));
 });
 
 /* ===== Barra fixa: aparece depois do topo, some quando o formulário está na tela ===== */
@@ -777,9 +786,9 @@ form.addEventListener('submit', e => {
     document.getElementById('doneTitle').textContent = `Obrigado pelo interesse, ${nome.split(' ')[0]}!`;
     document.getElementById('doneMsg').textContent = it.retorno;
     document.getElementById('doneWa').href = url;
-    if (!CONFIG.endpoint) {
+    if (PREVIA) {
       const demo = document.getElementById('demo'); demo.hidden = false;
-      demo.innerHTML = `<b>Prévia de demonstração.</b> Nada foi gravado. Na versão publicada, esta linha cai na planilha: ${payload.nome}, ${payload.whatsapp}, ${payload.interesse}, origem <b>${refLabel()}</b>.`;
+      demo.innerHTML = `<b>Prévia de demonstração.</b> Nada foi gravado. Na versão publicada, este contato entra no sistema de atendimento: ${payload.nome}, ${payload.whatsapp}, ${payload.interesse}, origem <b>${refLabel()}</b>.`;
     }
     done.scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block:'center'});
   });

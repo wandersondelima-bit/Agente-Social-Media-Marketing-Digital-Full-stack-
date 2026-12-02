@@ -637,7 +637,26 @@ if (!IMOVEIS.length) {
 document.querySelectorAll('a.wa').forEach(a => {
   const t = a.dataset.msg || 'Olá! Vi o site de Marcelo Osawa Imóveis e gostaria de conhecer os apartamentos à venda.';
   a.href = `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(t)}`;
+  a.addEventListener('click', () => conta('clique_whatsapp'));
 });
+
+/* ----- Contagem anônima de visitas e de cliques no WhatsApp: só a página e a origem do acesso, sem cookie e sem dado pessoal ----- */
+function conta(tipo) {
+  if (location.protocol === 'file:') return;
+  let qs; try { qs = new URLSearchParams(location.search); } catch (e) { qs = new URLSearchParams(); }
+  const p = k => (qs.get(k) || '').slice(0, 80);
+  const body = JSON.stringify({tipo, pagina: location.origin + '/',
+    ref: p('ref'), utm_source: p('utm_source'), utm_medium: p('utm_medium')});
+  try {
+    if (navigator.sendBeacon) navigator.sendBeacon('/app/receber.php', new Blob([body], {type:'text/plain;charset=utf-8'}));
+    else fetch('/app/receber.php', {method:'POST', keepalive:true, headers:{'Content-Type':'text/plain;charset=utf-8'}, body}).catch(() => {});
+  } catch (e) {}
+}
+(() => {
+  const k = 'visita:' + location.pathname;
+  try { if (sessionStorage.getItem(k)) return; sessionStorage.setItem(k, '1'); } catch (e) {}
+  conta('visita');
+})();
 </script>
 </body>
 </html>
