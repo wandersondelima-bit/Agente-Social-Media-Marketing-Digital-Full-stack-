@@ -30,11 +30,11 @@ canônico, e deixa as pastas de mídia prontas. Depois:
 4. **Conferir** localmente: `python3 -m http.server 8000` dentro de `site/` e abrir
    `http://localhost:8000/{codigo}/{bairro}/`.
 5. **Publicar** na Hostinger na pasta `public_html/{codigo}/{bairro}/` (ver `.hostinger/site.json`).
-   Depois, abrir a página no celular, enviar um teste pelo formulário e conferir a linha na planilha.
+   Depois, abrir a página no celular, enviar um teste pelo formulário e conferir o lead no sistema (/app); o e-mail de aviso chega em contato@.
 
 ## O que nunca muda
 
-- WhatsApp, planilha (`CONFIG.endpoint`), versão do consentimento e a política de privacidade.
+- WhatsApp, entrada do CRM (`CRM_ENDPOINT`: leads, visitas e cliques), versão do consentimento e a política de privacidade.
 - O comportamento: tour automático, galeria, formulário só de agendamento de visita,
   rastreamento por `?ref=` (use `?ref=reel-01`, `?ref=bio` etc. nos links dos Reels e da bio).
 - A ordem das seções no celular: hero → tour em vídeo → fotos → detalhes → formulário.
