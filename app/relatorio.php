@@ -13,6 +13,9 @@
  * próximo contato, por lead (lista), somado na safra (leads.andamento, por corretor) e como atividade do período
  * (atividade_no_periodo: visitas e propostas com data dentro do período, de leads de qualquer mês).
  *
+ * Desde 02/12/2026 sai também "site": visitas e cliques no WhatsApp das páginas do site no período, por página
+ * (código do imóvel, guia:<slug> ou home) e por origem do acesso. Só contagens.
+ *
  * O campo nome do lead não sai daqui. O telefone sai só como "tel": um código (HMAC) que permite cruzar
  * o mesmo número com outras fontes sem revelar o número. As observações saem como foram escritas, com os
  * telefones ocultados; nomes que alguém tenha escrito nelas continuam lá, então a lista é dado pessoal
@@ -160,6 +163,21 @@ try {
     $tot_periodo = ['visitas_agendadas_para_o_periodo' => 0, 'visitas_feitas' => 0, 'propostas' => 0];
     foreach ($no_periodo as $x) foreach ($x as $k => $v) $tot_periodo[$k] += $v;
 
+    // Páginas do site no período: visitas e cliques no botão do WhatsApp, por página e por origem (só contagens).
+    $site = ['criterio' => 'visita = uma por pessoa, por página, por sessão do navegador; clique = toque num botão de WhatsApp da página',
+             'visitas' => 0, 'cliques_whatsapp' => 0, 'por_pagina' => []];
+    foreach (q('SELECT pagina, origem, tipo, SUM(n) AS n FROM site_contagem WHERE dia >= ? AND dia <= ? GROUP BY pagina, origem, tipo ORDER BY pagina, origem', [$de, $ate]) as $r) {
+        $k = $r['tipo'] === 'visita' ? 'visitas' : 'cliques_whatsapp';
+        $o = $r['origem'] === '' ? 'acesso direto' : $r['origem'];
+        $p = &$site['por_pagina'][$r['pagina']];
+        $p ??= ['visitas' => 0, 'cliques_whatsapp' => 0, 'por_origem' => []];
+        $p['por_origem'][$o] ??= ['visitas' => 0, 'cliques_whatsapp' => 0];
+        $p['por_origem'][$o][$k] += (int)$r['n'];
+        $p[$k] += (int)$r['n'];
+        $site[$k] += (int)$r['n'];
+        unset($p);
+    }
+
     $saida = [
         'ok' => true,
         'gerado_em' => date('c'),
@@ -171,6 +189,7 @@ try {
                                    'por_corretor' => $no_periodo],
         'a_distribuir_agora' => (int)valor("SELECT COUNT(*) FROM leads WHERE excluido_em IS NULL AND corretor_id IS NULL AND status IN ('novo','andamento')"),
         'corretores' => array_values($cor),
+        'site' => $site,
     ];
     if (($_GET['lista'] ?? '') === '1') $saida['lista'] = $lista;
     rel_responder(200, $saida);

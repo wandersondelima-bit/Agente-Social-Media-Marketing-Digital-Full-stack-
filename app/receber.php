@@ -8,6 +8,9 @@
  *    imovel_codigo, imovel, interesse, pagina, utm_*, ref, referrer, aceita_ofertas, empresa}
  * Isca: os mesmos campos, sem imóvel, com isca:'{slug}' e isca_titulo:'{nome do material}'.
  *
+ * Recebe também {tipo:'visita'} e {tipo:'clique_whatsapp'} das mesmas páginas: só somam na contagem do dia
+ * (site_contagem: dia, página, origem), sem IP e sem dado de quem visitou. O lead novo gera um aviso por e-mail.
+ *
  * Público de propósito (sem login e sem CSRF): o que protege é a origem (só o próprio site),
  * o campo invisível "empresa" (robô), o limite por IP e a validação de nome e telefone.
  * Nada é lido daqui: a resposta é só um código e {"ok":…}.
@@ -18,6 +21,7 @@ require __DIR__ . '/inc/bootstrap.php';
 
 const SITE_LIMITE_IP = 10;        // envios aceitos por IP por hora
 const SITE_JANELA = 3600;
+const SITE_CONTAGEM_MAX = 3000;   // combinações (página + origem) aceitas por dia na contagem de visitas e cliques
 const SITE_REPETIDO = 86400;      // mesmo telefone no mesmo imóvel (ou isca) em 24 h = não cria outro lead
 const SITE_ORIGENS = [SITE_URL, 'https://www.marceloosawaimoveis.com.br'];
 
@@ -48,6 +52,55 @@ function origem_do_site(): bool
     return false;
 }
 
+/* De onde veio o acesso, como as páginas mandam: ref (bio, status, ads) ou plataforma/entrada (instagram/dm_comentario). */
+function origem_do_acesso(array $d): string
+{
+    $o = texto($d['ref'] ?? '', 80);
+    if ($o === '') {
+        $o = texto($d['utm_source'] ?? '', 40);
+        $m = texto($d['utm_medium'] ?? '', 38);
+        if ($o !== '' && $m !== '') $o .= '/' . $m;
+        elseif ($o === '') $o = $m;
+    }
+    $o = strtolower($o);
+    return $o === '' || preg_match('~^[a-z0-9_./-]{1,80}$~', $o) ? $o : 'outro';
+}
+/* Soma 1 na contagem do dia. Página: código do imóvel, "guia:<slug>" ou "home"; o resto é ignorado. */
+function contar_site(array $d): void
+{
+    if (preg_match('/bot|crawl|spider|preview|headless|facebookexternalhit|whatsapp|lighthouse/i', (string)($_SERVER['HTTP_USER_AGENT'] ?? ''))) return;
+    $cod = texto($d['imovel_codigo'] ?? '', 9);
+    $isca = strtolower(texto($d['isca'] ?? '', 60));
+    if (preg_match('/^\d{5,9}$/', $cod)) $pagina = $cod;
+    elseif (preg_match('/^[a-z0-9-]{2,60}$/', $isca)) $pagina = 'guia:' . $isca;
+    elseif (rtrim(texto($d['pagina'] ?? '', 255), '/') === SITE_URL) $pagina = 'home';
+    else return;
+    $chave = [date('Y-m-d'), $d['tipo'] === 'visita' ? 'visita' : 'clique', $pagina, origem_do_acesso($d)];
+    $onde = 'dia = ? AND tipo = ? AND pagina = ? AND origem = ?';
+    if (q("UPDATE site_contagem SET n = n + 1 WHERE $onde", $chave)->rowCount() > 0) return;
+    // Linha nova: teto de combinações por dia, para ninguém encher a tabela inventando origens.
+    if ((int)valor('SELECT COUNT(*) FROM site_contagem WHERE dia = ?', [$chave[0]]) >= SITE_CONTAGEM_MAX) return;
+    try { q('INSERT INTO site_contagem (dia, tipo, pagina, origem, n) VALUES (?,?,?,?,1)', $chave); }
+    catch (Throwable $t) { q("UPDATE site_contagem SET n = n + 1 WHERE $onde", $chave); }   // dois acessos ao mesmo tempo
+}
+/* Aviso de lead novo por e-mail. Sem nome e sem telefone: quem recebe abre o sistema para ver o contato. */
+function avisar_lead_novo(int $id, ?string $imovel, ?string $interesse, string $origem, string $acesso): void
+{
+    $para = (string)config('aviso_email', AVISO_EMAIL);
+    if ($para === '') return;
+    $assunto = 'Novo lead no sistema: ' . ($imovel ?: $interesse ?: $origem);
+    $corpo = "Entrou um lead novo pelo site.\n\n"
+        . ($imovel ? "Imóvel: $imovel\n" : '') . ($interesse ? "Interesse: $interesse\n" : '')
+        . "Entrada: $origem\n" . ($acesso !== '' ? "Chegou por: $acesso\n" : '')
+        . "\nEle está em \"A distribuir\". Abra o sistema para ver o contato:\n" . SITE_URL . "/app/\n\n"
+        . "Este aviso não traz nome nem telefone.\n";
+    // Só nos testes locais (banco SQLite): grava o aviso num arquivo em vez de enviar.
+    $arq = (string)getenv('CRM_AVISO_ARQUIVO');
+    if ($arq !== '' && str_starts_with((string)config('db_dsn', ''), 'sqlite:')) { file_put_contents($arq, "Para: $para\nAssunto: $assunto\n$corpo---\n", FILE_APPEND); return; }
+    $cab = "From: Marcelo Osawa Imoveis <" . AVISO_EMAIL . ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit";
+    if (!@mail($para, mb_encode_mimeheader($assunto, 'UTF-8', 'B'), $corpo, $cab, '-f' . AVISO_EMAIL)) error_log('[crm receber] aviso por e-mail não saiu (lead ' . $id . ')');
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') responder(200, ['servico' => 'entrada de leads do site']);   // teste rápido no navegador
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') responder(405);
 if (!origem_do_site()) responder(403);
@@ -57,7 +110,12 @@ if ($bruto === '' || strlen($bruto) > 20000) responder(400);
 $d = json_decode($bruto, true);
 if (!is_array($d)) responder(400);
 
-// Só o formulário com consentimento vira lead. Clique no WhatsApp e outros avisos são ignorados sem erro.
+// Visita à página e clique no botão do WhatsApp: só somam na contagem do dia (nenhum dado de quem visitou).
+if (in_array($d['tipo'] ?? '', ['visita', 'clique_whatsapp'], true)) {
+    try { if (instalado()) contar_site($d); } catch (Throwable $t) { error_log('[crm receber] contagem: ' . $t->getMessage()); }
+    responder(200, ['contado' => true]);
+}
+// Só o formulário com consentimento vira lead. Qualquer outro aviso é ignorado sem erro.
 if (($d['tipo'] ?? '') !== 'formulario' || ($d['consentimento'] ?? null) !== true) responder(200, ['ignorado' => true]);
 // Campo invisível preenchido = robô. Responde "ok" para não ensinar o robô a contornar.
 if (texto($d['empresa'] ?? '', 10) !== '') responder(200);
@@ -116,7 +174,9 @@ try {
     q("INSERT INTO leads (entrada, nome, telefone, imovel_codigo, imovel_titulo, imovel_url, interesse, origem, utm, status, corretor_id, observacoes, criado_em, atualizado_em)
        VALUES (?,?,?,?,?,?,?,?,?,'novo',NULL,'',?,?)",
         [date('Y-m-d'), $nome, $tel, $im[0], $im[1], $im[2], $interesse, $origem, $utm_json, agora(), agora()]);
-    evento((int)db()->lastInsertId(), 'criar', $detalhe);
+    $novo = (int)db()->lastInsertId();
+    evento($novo, 'criar', $detalhe);
+    try { avisar_lead_novo($novo, $im[1], $interesse, $origem, origem_do_acesso($d)); } catch (Throwable $t) { error_log('[crm receber] aviso: ' . $t->getMessage()); }
     responder(201);
 } catch (Throwable $t) {
     error_log('[crm receber] ' . get_class($t) . ': ' . $t->getMessage());

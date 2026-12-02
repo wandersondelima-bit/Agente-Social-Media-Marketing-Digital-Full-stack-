@@ -12,5 +12,7 @@ return [
     // 'site_dir' => '/caminho/para/public_html',
     // Números para o relatório mensal (relatorio.php): o SHA-256 da chave, nunca a chave. Sem isto, relatorio.php responde 404.
     // 'relatorio_hash' => '64 caracteres hexadecimais',
+    // Aviso de lead novo do site por e-mail. Padrão: contato@marceloosawaimoveis.com.br. '' desliga.
+    // 'aviso_email' => 'outro@exemplo.com.br',
     'debug' => false,
 ];

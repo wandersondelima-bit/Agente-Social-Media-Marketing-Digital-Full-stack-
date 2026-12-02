@@ -25,6 +25,7 @@ const LOG_MESES = 12;             // registros de acesso e de exportação ficam
 const RESULTADOS_ACESSO = ['entrou' => 'Entrou', 'saiu' => 'Saiu', 'senha_errada' => 'Senha errada', 'login_inexistente' => 'Login não existe',
     'desativado' => 'Usuário desativado', 'bloqueado' => 'Bloqueado por tentativas'];
 const SITE_URL = 'https://marceloosawaimoveis.com.br';
+const AVISO_EMAIL = 'contato@marceloosawaimoveis.com.br';   // recebe o aviso de lead novo do site ('aviso_email' na configuração troca; vazio desliga)
 
 /* ---------- Configuração: fora da pasta pública quando existir, senão em inc/config.php (protegido pelo .htaccess) ---------- */
 function config(?string $chave = null, $padrao = null)

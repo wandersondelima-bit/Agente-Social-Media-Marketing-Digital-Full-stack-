@@ -80,6 +80,16 @@ function criar_tabelas(): void
             ip VARCHAR(45) NOT NULL,
             quando DATETIME NOT NULL
         )$fim",
+        // Contagem de visitas e de cliques no WhatsApp das páginas do site, por dia, página e origem.
+        // Só números: nada de IP, nome, telefone ou identificador de visitante.
+        "CREATE TABLE IF NOT EXISTS site_contagem (
+            id $pk,
+            dia DATE NOT NULL,
+            tipo VARCHAR(10) NOT NULL,
+            pagina VARCHAR(70) NOT NULL,
+            origem VARCHAR(80) NOT NULL DEFAULT '',
+            n INT NOT NULL DEFAULT 0
+        )$fim",
     ];
     foreach ($tabelas as $sql) db()->exec($sql);
     $indices = [
@@ -92,6 +102,7 @@ function criar_tabelas(): void
         'CREATE INDEX ix_log_acessos ON log_acessos (quando)',
         'CREATE INDEX ix_log_exportacoes ON log_exportacoes (quando)',
         'CREATE INDEX ix_entradas_site ON entradas_site (ip, quando)',
+        'CREATE UNIQUE INDEX ux_site_contagem ON site_contagem (dia, tipo, pagina, origem)',
     ];
     foreach ($indices as $sql) { try { db()->exec($sql); } catch (Throwable $t) { /* índice já existe */ } }
 }
