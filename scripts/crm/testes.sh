@@ -12,7 +12,7 @@ command -v php >/dev/null && command -v sqlite3 >/dev/null || { echo "Precisa de
 B=http://127.0.0.1:8799
 J=$(mktemp -d)
 rm -f "$DB"; mkdir -p "$APP/inc/_dados"
-php -S 127.0.0.1:8799 -t $APP >/dev/null 2>&1 &
+CRM_AVISO_ARQUIVO="$J/avisos" php -S 127.0.0.1:8799 -t $APP >/dev/null 2>&1 &   # o aviso de lead novo cai neste arquivo, não em e-mail
 SRV=$!
 trap 'kill $SRV 2>/dev/null; wait $SRV 2>/dev/null; rm -rf "$J"' EXIT
 for _ in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null "$B/" && break; sleep 0.3; done
@@ -274,6 +274,35 @@ sql "UPDATE entradas_site SET quando='2020-01-01 00:00:00'"
 ck "depois de 1 hora volta a aceitar" "$(rcv -H "Origin: $SITE" --data "${FORM/0001/0007}")" 201
 ck "registros com mais de 1 dia são apagados" "$(sql "SELECT count(*) FROM entradas_site WHERE quando < '2021-01-01'")" 0
 
+echo "== aviso de lead novo e contagem de visitas e cliques do site"
+grep -q "Assunto: Novo lead no sistema: " "$J/avisos" && ok "lead do site gera o aviso" || nok "lead do site não gerou o aviso"
+grep -q "Para: contato@marceloosawaimoveis.com.br" "$J/avisos" && ok "aviso vai para o e-mail de contato" || nok "aviso sem o destinatário padrão"
+grep -q "Interesse: Isca: Guia Vila Olímpia" "$J/avisos" && ok "aviso da isca diz o material" || nok "aviso da isca sem o material"
+grep -q -e "Lead Site Teste" -e "Lead Isca Teste" -e "1198765" "$J/avisos" && nok "aviso traz nome ou telefone" || ok "aviso sem nome e sem telefone"
+ck "um aviso por lead criado (repetido não avisa)" "$(grep -c '^Assunto:' "$J/avisos")" "$(sql "SELECT count(*) FROM lead_eventos WHERE acao='criar' AND detalhe LIKE 'pelo site%'")"
+sql "DELETE FROM site_contagem"; sql "DELETE FROM entradas_site"; NL=$(sql "SELECT count(*) FROM leads")
+V='{"tipo":"visita","imovel_codigo":"3143315","pagina":"https://marceloosawaimoveis.com.br/3143315/paraiso/","utm_source":"instagram","utm_medium":"dm_comentario","utm_content":"reel_20261124"}'
+ck "visita é aceita" "$(rcv -H "Origin: $SITE" --data "$V")" 200
+rcv -H "Origin: $SITE" --data "$V" >/dev/null
+ck "duas visitas somam na mesma linha, com a origem plataforma/entrada" "$(sql "SELECT tipo||'|'||pagina||'|'||origem||'|'||n FROM site_contagem")" 'visita|3143315|instagram/dm_comentario|2'
+rcv -H "Origin: $SITE" --data '{"tipo":"clique_whatsapp","imovel_codigo":"3143315","ref":"bio"}' >/dev/null
+ck "clique no WhatsApp é contado com a origem do link" "$(sql "SELECT origem||'|'||n FROM site_contagem WHERE tipo='clique'")" 'bio|1'
+rcv -H "Origin: $SITE" --data '{"tipo":"visita","isca":"quanto-custa-morar-em-pinheiros","imovel_codigo":""}' >/dev/null
+ck "visita a um guia entra como guia:<slug>, acesso direto" "$(sql "SELECT pagina||'|'||origem||'|'||n FROM site_contagem WHERE pagina LIKE 'guia:%'")" 'guia:quanto-custa-morar-em-pinheiros||1'
+rcv -H "Origin: $SITE" --data '{"tipo":"visita","pagina":"https://marceloosawaimoveis.com.br/"}' >/dev/null
+ck "visita à página inicial entra como home" "$(sql "SELECT n FROM site_contagem WHERE pagina='home'")" 1
+T=$(sql "SELECT sum(n) FROM site_contagem")
+rcv -H "Origin: $SITE" -A 'Mozilla/5.0 (compatible; Googlebot/2.1)' --data "$V" >/dev/null
+rcv -H "Origin: $SITE" --data '{"tipo":"visita","pagina":"https://marceloosawaimoveis.com.br/qualquer/"}' >/dev/null
+rcv -H "Origin: $SITE" --data '{"tipo":"visita","imovel_codigo":"12"}' >/dev/null
+ck "robô, página desconhecida e código inválido não contam" "$(sql "SELECT sum(n) FROM site_contagem")" "$T"
+ck "contagem de outro site é recusada" "$(rcv -H 'Origin: https://golpe.example' --data "$V")" 403
+rcv -H "Origin: $SITE" --data '{"tipo":"visita","imovel_codigo":"3143315","ref":"<script>x"}' >/dev/null
+ck "origem com caractere estranho vira outro" "$(sql "SELECT count(*) FROM site_contagem WHERE origem='outro' AND pagina='3143315'")" 1
+ck "contagem não cria lead" "$(sql "SELECT count(*) FROM leads")" "$NL"
+ck "contagem não gasta o limite de envios do formulário" "$(sql "SELECT count(*) FROM entradas_site")" 0
+ck "a tabela da contagem não guarda IP, nome nem telefone" "$(sql "SELECT group_concat(name) FROM pragma_table_info('site_contagem')")" 'id,dia,tipo,pagina,origem,n'
+
 echo "== Painel (números) e histórico na ficha"
 get adm "r=leads" >/dev/null; has "admin tem a aba Painel" 'r=painel'
 ck "admin abre o Painel" "$(get adm r=painel)" 200
@@ -423,6 +452,9 @@ ck "POST é recusado" "$(rel -X POST -H 'X-Chave: chave-relatorio-teste' "$B/rel
 LID=$(sql "SELECT id FROM leads WHERE telefone='11987650001' ORDER BY id LIMIT 1")
 sql "UPDATE leads SET observacoes='visita marcada sábado, ligar no 11 98765-4321' WHERE id=$LID"
 ck "chave certa responde" "$(rel -H 'X-Chave: chave-relatorio-teste' "$B/relatorio.php?de=$HOJE&ate=$HOJE&lista=1")" 200
+ck "relatório traz visitas e cliques do site" "$(jq_py "str(d['site']['visitas'])+'|'+str(d['site']['cliques_whatsapp'])")" '5|1'
+ck "relatório separa por página e por origem" "$(jq_py "d['site']['por_pagina']['3143315']['por_origem']['instagram/dm_comentario']['visitas']")" 2
+ck "relatório chama a origem vazia de acesso direto" "$(jq_py "d['site']['por_pagina']['home']['por_origem']['acesso direto']['visitas']")" 1
 ck "total bate com o banco" "$(jq_py "d['leads']['total']")" "$(sql "SELECT count(*) FROM leads WHERE excluido_em IS NULL AND entrada='$HOJE'")"
 ck "origem do site contada" "$(jq_py "d['leads']['por_origem'].get('Formulário do site')")" "$(sql "SELECT count(*) FROM leads WHERE excluido_em IS NULL AND entrada='$HOJE' AND origem='Formulário do site'")"
 ck "um item por lead na lista" "$(jq_py "len(d['lista'])")" "$(jq_py "d['leads']['total']")"
