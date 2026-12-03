@@ -214,6 +214,8 @@ footer a:hover{border-color:var(--gold)}
 .g-form .consent a{color:var(--ink)}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .g-aberto{margin:0;font-weight:500}
+.g-falha{margin:8px 0 0;font-size:.92rem;font-weight:300;line-height:1.6;opacity:.85}
+.g-falha a{color:inherit;text-decoration:underline;text-decoration-color:var(--gold);text-underline-offset:3px}
 .g-guia{padding:8px 0 72px}
 .g-sec{padding:44px 0 8px;border-top:1px solid var(--on-line);position:relative}
 .g-sec::before{content:"";position:absolute;top:-1px;left:0;width:56px;height:1px;background:var(--gold)}
@@ -515,11 +517,28 @@ document.getElementById('form').addEventListener('submit', e => {
   });
   const body = JSON.stringify(payload);
   document.getElementById('send').disabled = true;
-  const envios = [];   /* só o CRM, desde 02/12/2026; a planilha do Google saiu */
-  try { envios.push(fetch(CRM_ENDPOINT, {method:'POST', keepalive:true, headers:{'Content-Type':'text/plain;charset=utf-8'}, body}).catch(() => {})); } catch (err) {}
-  Promise.race([Promise.allSettled(envios), new Promise(r => setTimeout(r, 2500))]).then(() => {
-    try { localStorage.setItem(CHAVE, primeiro); } catch (err) {}
-    abrir(primeiro, true);
+  /* Só o CRM, desde 02/12/2026. O guia abre na hora (no máximo 2,5 s), dê certo ou não. Rede fora ou erro do
+     servidor: uma nova tentativa automática 2 s depois. Se o CRM não aceitar o contato, aparece embaixo do
+     "Guia aberto" uma linha discreta com o WhatsApp, e o guia não fica guardado no aparelho (na próxima visita o
+     formulário volta, uma segunda chance de registrar o contato). */
+  const tentar = () => fetch(CRM_ENDPOINT, {method:'POST', keepalive:true, headers:{'Content-Type':'text/plain;charset=utf-8'}, body})
+    .then(r => r.ok ? 'ok' : (r.status >= 500 ? 'repetir' : 'recusado'), () => 'repetir');
+  let envio;
+  try {
+    envio = tentar().then(s => s === 'repetir' ? new Promise(r => setTimeout(r, 2000)).then(tentar) : s);
+  } catch (err) { envio = Promise.resolve('repetir'); }
+  Promise.race([envio, new Promise(r => setTimeout(r, 2500))]).then(() => abrir(primeiro, true));
+  envio.then(s => {
+    if (s === 'ok') { try { localStorage.setItem(CHAVE, primeiro); } catch (err) {} return; }
+    if (location.protocol === 'file:' || document.getElementById('falha')) return;
+    const p = document.createElement('p');
+    p.className = 'g-falha'; p.id = 'falha'; p.setAttribute('role', 'status');
+    const a = document.createElement('a');
+    a.href = `https://wa.me/${WHATSAPP}?text=${encodeURIComponent('Olá! Sou ' + nome + ' e acabei de abrir o guia ' + GUIA.titulo + ' no site de Marcelo Osawa Imóveis.')}`;
+    a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'fale com a equipe pelo WhatsApp';
+    a.addEventListener('click', () => conta('clique_whatsapp'));
+    p.append('Não conseguimos registrar seu contato agora. Para receber os apartamentos do bairro, ', a, '.');
+    document.getElementById('aberto').after(p);
   });
 });
 
