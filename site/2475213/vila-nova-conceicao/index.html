@@ -240,6 +240,10 @@ h1{font-weight:300;font-size:clamp(1.6rem, 5.4vw, 2.4rem);line-height:1.15;margi
 .lead .btn-primary:hover{background:var(--gold-deep)}
 .consent{color:var(--muted);font-size:.82rem;margin:12px 0 0;line-height:1.5}
 .fine{color:var(--muted);font-size:.8rem;margin:8px 0 0}
+.send-err{display:grid;gap:10px;margin-top:14px}
+.send-err p{margin:0;color:var(--error);font-size:.92rem;line-height:1.5}
+.lead .send-err p{color:#E08A80}
+.lead .send-err .btn{margin-top:0}
 .done{display:grid;gap:12px}
 .done h2{margin:0}
 .done .tick{width:52px;height:52px;border-radius:50%;background:var(--soft);color:var(--gold-deep);display:grid;place-items:center}
@@ -473,6 +477,10 @@ footer a:hover{border-color:var(--gold)}
       </div>
 
       <button class="btn btn-primary" type="submit" id="send"><svg aria-hidden="true"><use href="#i-wa"/></svg><span id="sendTxt">Quero agendar minha visita</span></button>
+      <div class="send-err" id="send-err" role="alert" hidden>
+        <p>Não conseguimos receber seu contato agora. Tente de novo ou fale com a equipe pelo WhatsApp.</p>
+        <a class="btn btn-ghost" id="errWa" href="#" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-wa"/></svg>Falar no WhatsApp</a>
+      </div>
       <p class="consent" id="consent-txt">Ao enviar, você autoriza o contato pelo WhatsApp sobre este imóvel e concorda com a <a href="privacidade.html">Política de Privacidade</a>.</p>
       <p class="fine">Seus dados são de uso exclusivo da equipe do corretor, apenas para o contato sobre imóveis. Você pode pedir a exclusão quando quiser.</p>
     </form>
@@ -729,7 +737,7 @@ document.querySelectorAll('[data-scroll]').forEach(a => a.addEventListener('clic
 }));
 
 /* ===== Botões diretos de WhatsApp (sem formulário) ===== */
-['topWa','dockWa','footWa'].forEach(id => {
+['topWa','dockWa','footWa','errWa'].forEach(id => {
   const a = document.getElementById(id);
   a.href = waLink('');
   a.addEventListener('click', () => conta('clique_whatsapp'));
@@ -785,7 +793,17 @@ form.addEventListener('submit', e => {
   });
   const btn = document.getElementById('send'); btn.disabled = true;
   const url = waLink(nome.split(' ')[0], chave);
-  send(payload, false).then(() => {
+  const falha = document.getElementById('send-err'), txt = document.getElementById('sendTxt');
+  falha.hidden = true; txt.textContent = 'Enviando…';
+  /* O agradecimento só aparece quando o CRM aceita o contato (lead novo ou repetido). Recusa, rede fora
+     ou 20 s sem resposta: o formulário continua preenchido, com o aviso e o WhatsApp como saída. */
+  Promise.race([send(payload, false), new Promise(r => setTimeout(() => r(false), 20000))]).then(ok => {
+    if (!ok && !PREVIA) {
+      btn.disabled = false; txt.textContent = it.botao;
+      document.getElementById('errWa').href = url;
+      falha.hidden = false;
+      return;
+    }
     form.hidden = true;
     const done = document.getElementById('done'); done.hidden = false;
     document.getElementById('doneTitle').textContent = `Obrigado pelo interesse, ${nome.split(' ')[0]}!`;
